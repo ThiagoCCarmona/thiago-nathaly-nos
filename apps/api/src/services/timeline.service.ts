@@ -310,7 +310,7 @@ export function createPgTimelineRepository(
           .select({ id: timelineItems.id })
           .from(timelineItems)
           .where(eq(timelineItems.id, id))
-          .limit(1);
+          .for('update');
 
         if (!existing) {
           return false;
