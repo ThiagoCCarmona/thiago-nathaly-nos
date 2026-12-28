@@ -25,6 +25,7 @@ import {
   type LightboxPhoto,
 } from '../components/PhotoLightbox';
 import { ApiError, apiFetch, apiUploadImage } from '../lib/api';
+import { getLocalTodayIsoDate } from '../lib/dates';
 
 type VisibilityFilter = 'all' | 'public' | 'private';
 
@@ -66,8 +67,6 @@ const MONTH_NAMES_PT_BR = [
 
 const MAX_TIMELINE_PHOTOS = 10;
 
-const todayIso = () => new Date().toISOString().slice(0, 10);
-
 function formatIsoDatePtBr(isoDate: string): string {
   const parts = isoDate.split('-');
   if (parts.length !== 3) {
@@ -79,7 +78,7 @@ function formatIsoDatePtBr(isoDate: string): string {
 function emptyFormState(): TimelineFormState {
   return {
     title: '',
-    eventDate: todayIso(),
+    eventDate: getLocalTodayIsoDate(),
     locationName: '',
     description: '',
     isPublic: false,

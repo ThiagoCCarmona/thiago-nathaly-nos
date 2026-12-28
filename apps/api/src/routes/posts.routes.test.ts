@@ -396,6 +396,31 @@ describe('Posts & Anonymous Likes routes', () => {
       expect(relike1.statusCode).toBe(200);
       expect(relike1.json()).toEqual({ liked: true, likeCount: 1 });
 
+      // Uppercase visitor UUID normalizes to lowercase and toggles the same voterKey
+      const visitor1Uuid = visitor1Cookie.slice(`${VISITOR_COOKIE_NAME}=`.length);
+      const upperVisitorCookie = `${VISITOR_COOKIE_NAME}=${visitor1Uuid.toUpperCase()}`;
+      const upperUnlike1 = await app.inject({
+        method: 'POST',
+        url: `/api/posts/${postId}/like`,
+        headers: { cookie: upperVisitorCookie },
+      });
+      expect(upperUnlike1.statusCode).toBe(200);
+      expect(upperUnlike1.json()).toEqual({ liked: false, likeCount: 0 });
+      expect(
+        extractCookieHeader(
+          upperUnlike1.headers['set-cookie'],
+          VISITOR_COOKIE_NAME,
+        ),
+      ).toBeNull();
+
+      const upperRelike1 = await app.inject({
+        method: 'POST',
+        url: `/api/posts/${postId}/like`,
+        headers: { cookie: upperVisitorCookie },
+      });
+      expect(upperRelike1.statusCode).toBe(200);
+      expect(upperRelike1.json()).toEqual({ liked: true, likeCount: 1 });
+
       // Different anonymous visitor increments independently (1 -> 2)
       const like2 = await app.inject({
         method: 'POST',
@@ -423,7 +448,6 @@ describe('Posts & Anonymous Likes routes', () => {
       ).toBeNull();
 
       // listPublicPosts strips username / avatar fields / isPublic / updatedAt
-      const visitor1Uuid = visitor1Cookie.slice(`${VISITOR_COOKIE_NAME}=`.length);
       const publicPosts = await postsService.listPublicPosts(`visitor:${visitor1Uuid}`);
       expect(publicPosts).toHaveLength(1);
       expect(Object.keys(publicPosts[0]!).sort()).toEqual([

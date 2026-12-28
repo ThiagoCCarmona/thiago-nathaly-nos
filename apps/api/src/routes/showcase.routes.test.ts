@@ -756,6 +756,7 @@ describe('Showcase, Counters, Settings & Dynamic OpenGraph routes', () => {
         const res = await app.inject({ method: 'GET', url: route });
         expect(res.statusCode).toBe(200);
         expect(res.headers['content-type']).toContain('text/html');
+        expect(res.headers['cache-control']).toBe('no-cache');
         expect(res.body).toContain(
           `<meta property="og:description" content="${expectedDesc}" />`,
         );
@@ -802,6 +803,7 @@ describe('Showcase, Counters, Settings & Dynamic OpenGraph routes', () => {
     try {
       const okRes = await app.inject({ method: 'GET', url: '/index.html' });
       expect(okRes.statusCode).toBe(200);
+      expect(okRes.headers['cache-control']).toBe('no-cache');
       expect(okRes.body).toContain(
         '<meta property="og:description" content="Nova descrição" />',
       );
@@ -812,6 +814,7 @@ describe('Showcase, Counters, Settings & Dynamic OpenGraph routes', () => {
 
       const fallbackRes = await app.inject({ method: 'GET', url: '/' });
       expect(fallbackRes.statusCode).toBe(200);
+      expect(fallbackRes.headers['cache-control']).toBe('no-cache');
       expect(fallbackRes.body).toContain('property="og:title"');
       expect(fallbackRes.body).toContain('https://example.com/old.png');
     } finally {

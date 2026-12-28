@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Globe,
   ImagePlus,
+  Info,
   Trash2,
 } from 'lucide-react';
 import {
@@ -18,6 +19,12 @@ import {
 import { Link } from 'react-router-dom';
 import { ApiError, apiFetch, apiUploadImage } from '../lib/api';
 
+interface SavedShowcaseSnapshot {
+  publicCoverMediaId: string | null;
+  publicSubtitle: string;
+  regionCity: string;
+}
+
 export function ShowcaseSettingsPage() {
   const [publicCoverMediaId, setPublicCoverMediaId] = useState<string | null>(
     null,
@@ -25,6 +32,8 @@ export function ShowcaseSettingsPage() {
   const [publicCoverUrl, setPublicCoverUrl] = useState<string | null>(null);
   const [publicSubtitle, setPublicSubtitle] = useState('');
   const [regionCity, setRegionCity] = useState('');
+  const [savedSnapshot, setSavedSnapshot] =
+    useState<SavedShowcaseSnapshot | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -35,15 +44,32 @@ export function ShowcaseSettingsPage() {
 
   const coverInputRef = useRef<HTMLInputElement | null>(null);
 
+  const hasUnsavedCover =
+    savedSnapshot !== null &&
+    publicCoverMediaId !== savedSnapshot.publicCoverMediaId;
+
+  const hasUnsavedChanges =
+    savedSnapshot !== null &&
+    (hasUnsavedCover ||
+      publicSubtitle.trim() !== savedSnapshot.publicSubtitle.trim() ||
+      regionCity.trim() !== savedSnapshot.regionCity.trim());
+
   const loadSettings = useCallback(async () => {
     setLoadError(null);
     setLoading(true);
     try {
       const data = await apiFetch<CoupleSettingsDto>('/api/settings');
+      const subtitle = data.publicSubtitle ?? '';
+      const city = data.regionCity ?? '';
       setPublicCoverMediaId(data.publicCoverMediaId);
       setPublicCoverUrl(data.publicCoverUrl);
-      setPublicSubtitle(data.publicSubtitle ?? '');
-      setRegionCity(data.regionCity ?? '');
+      setPublicSubtitle(subtitle);
+      setRegionCity(city);
+      setSavedSnapshot({
+        publicCoverMediaId: data.publicCoverMediaId,
+        publicSubtitle: subtitle,
+        regionCity: city,
+      });
     } catch (err) {
       setLoadError(
         err instanceof ApiError
@@ -97,10 +123,17 @@ export function ShowcaseSettingsPage() {
           regionCity: regionCity.trim() || null,
         }),
       });
+      const subtitle = updated.publicSubtitle ?? '';
+      const city = updated.regionCity ?? '';
       setPublicCoverMediaId(updated.publicCoverMediaId);
       setPublicCoverUrl(updated.publicCoverUrl);
-      setPublicSubtitle(updated.publicSubtitle ?? '');
-      setRegionCity(updated.regionCity ?? '');
+      setPublicSubtitle(subtitle);
+      setRegionCity(city);
+      setSavedSnapshot({
+        publicCoverMediaId: updated.publicCoverMediaId,
+        publicSubtitle: subtitle,
+        regionCity: city,
+      });
       setSavedNotice(true);
     } catch (err) {
       setSaveError(
@@ -253,6 +286,13 @@ export function ShowcaseSettingsPage() {
                 </button>
               ) : null}
             </div>
+
+            {hasUnsavedCover ? (
+              <p className="m-0 text-[12px] font-medium leading-[1.4] text-[var(--nos-blue-text)]">
+                Alteração na capa ainda não publicada — toque em Salvar
+                configurações abaixo.
+              </p>
+            ) : null}
           </section>
 
           <section
@@ -319,7 +359,26 @@ export function ShowcaseSettingsPage() {
               </div>
             ) : null}
 
-            {savedNotice ? (
+            {hasUnsavedChanges ? (
+              <div
+                role="status"
+                aria-live="polite"
+                className="flex items-start gap-2.5 rounded-[12px] border border-[rgba(56,189,248,0.32)] bg-[var(--nos-blue-soft)] px-3.5 py-2.5 text-[13px] font-medium leading-[1.45] text-[var(--nos-blue-text)]"
+              >
+                <Info
+                  size={16}
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                  className="mt-0.5 shrink-0"
+                />
+                <span>
+                  Alterações pendentes — toque em Salvar configurações para
+                  publicar na vitrine.
+                </span>
+              </div>
+            ) : null}
+
+            {savedNotice && !hasUnsavedChanges ? (
               <div
                 role="status"
                 aria-live="polite"

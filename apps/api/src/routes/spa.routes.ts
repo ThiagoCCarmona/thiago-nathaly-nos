@@ -178,7 +178,11 @@ async function spaRoutesImpl(
       opts.getPublicOgMeta,
       request.log,
     );
-    return reply.code(200).type('text/html; charset=utf-8').send(html);
+    return reply
+      .code(200)
+      .header('Cache-Control', 'no-cache')
+      .type('text/html; charset=utf-8')
+      .send(html);
   });
 
   app.get('/index.html', async (request, reply) => {
@@ -187,7 +191,11 @@ async function spaRoutesImpl(
       opts.getPublicOgMeta,
       request.log,
     );
-    return reply.code(200).type('text/html; charset=utf-8').send(html);
+    return reply
+      .code(200)
+      .header('Cache-Control', 'no-cache')
+      .type('text/html; charset=utf-8')
+      .send(html);
   });
 
   app.setNotFoundHandler(async (request, reply) => {
@@ -209,7 +217,11 @@ async function spaRoutesImpl(
       opts.getPublicOgMeta,
       request.log,
     );
-    return reply.code(200).type('text/html; charset=utf-8').send(html);
+    return reply
+      .code(200)
+      .header('Cache-Control', 'no-cache')
+      .type('text/html; charset=utf-8')
+      .send(html);
   });
 }
 

@@ -146,7 +146,7 @@ export async function postsRoutes(
       } else {
         const existingVisitor = request.cookies[VISITOR_COOKIE_NAME];
         if (existingVisitor && isUuid(existingVisitor)) {
-          voterKey = `visitor:${existingVisitor}`;
+          voterKey = `visitor:${existingVisitor.toLowerCase()}`;
         } else {
           cookieToMint = randomUUID();
           voterKey = `visitor:${cookieToMint}`;

@@ -42,6 +42,7 @@ import {
   apiUploadImage,
   type MediaUploadResponse,
 } from '../lib/api';
+import { getLocalTodayIsoDate } from '../lib/dates';
 
 type VisibilityFilter = 'all' | 'public' | 'private';
 
@@ -52,8 +53,6 @@ interface CounterFormState {
   accentColor: AccentColor;
   isPublic: boolean;
 }
-
-const DEFAULT_COUNTER_DATE = () => new Date().toISOString().slice(0, 10);
 
 const QUICK_LINKS = [
   { label: 'Nós', to: '/app/nos', icon: Heart },
@@ -91,13 +90,13 @@ export function HomePage() {
   const [editingCounterId, setEditingCounterId] = useState<string | null>(null);
   const [confirmingDeleteCounter, setConfirmingDeleteCounter] = useState(false);
   const [savingCounter, setSavingCounter] = useState(false);
-  const [counterForm, setCounterForm] = useState<CounterFormState>({
+  const [counterForm, setCounterForm] = useState<CounterFormState>(() => ({
     title: '',
     mode: 'count_up',
-    referenceDate: DEFAULT_COUNTER_DATE(),
+    referenceDate: getLocalTodayIsoDate(),
     accentColor: 'pink',
     isPublic: true,
-  });
+  }));
 
   // Post composer state
   const [composerText, setComposerText] = useState('');
@@ -168,7 +167,7 @@ export function HomePage() {
     setCounterForm({
       title: '',
       mode: 'count_up',
-      referenceDate: DEFAULT_COUNTER_DATE(),
+      referenceDate: getLocalTodayIsoDate(),
       accentColor: 'pink',
       isPublic: true,
     });
