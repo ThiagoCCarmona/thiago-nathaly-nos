@@ -1,4 +1,5 @@
 import {
+  AlertCircle,
   Bell,
   CalendarDays,
   ChevronRight,
@@ -17,6 +18,7 @@ import {
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { ApiError } from '../lib/api';
 
 interface QuickLinkRow {
   label: string;
@@ -266,12 +268,20 @@ export function HubPage() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [signingOut, setSigningOut] = useState(false);
+  const [logoutError, setLogoutError] = useState<string | null>(null);
 
   async function handleLogout() {
+    setLogoutError(null);
     setSigningOut(true);
     try {
       await logout();
       navigate('/login', { replace: true });
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setLogoutError(err.message);
+      } else {
+        setLogoutError('Não foi possível encerrar a sessão agora. Tente novamente.');
+      }
     } finally {
       setSigningOut(false);
     }
@@ -290,32 +300,49 @@ export function HubPage() {
 
       <section
         aria-label="Sessão atual"
-        className="nos-card flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between"
+        className="nos-card flex flex-col gap-4 p-5"
       >
-        <div className="flex items-center gap-3.5">
-          <span className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--nos-green-soft)] text-[var(--nos-green-text)]">
-            <UserCheck size={20} strokeWidth={1.75} aria-hidden="true" />
-          </span>
-          <div>
-            <p className="m-0 text-[16px] font-semibold leading-tight text-[var(--nos-ink-primary)]">
-              {user?.displayName}
-            </p>
-            <p className="m-0 mt-1 text-[13px] leading-tight text-[var(--nos-ink-secondary)]">
-              @{user?.username} ·{' '}
-              <span className="text-[var(--nos-green-text)]">Sessão ativa</span>
-            </p>
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-3.5">
+            <span className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--nos-green-soft)] text-[var(--nos-green-text)]">
+              <UserCheck size={20} strokeWidth={1.75} aria-hidden="true" />
+            </span>
+            <div>
+              <p className="m-0 text-[16px] font-semibold leading-tight text-[var(--nos-ink-primary)]">
+                {user?.displayName}
+              </p>
+              <p className="m-0 mt-1 text-[13px] leading-tight text-[var(--nos-ink-secondary)]">
+                @{user?.username} ·{' '}
+                <span className="text-[var(--nos-green-text)]">Sessão ativa</span>
+              </p>
+            </div>
           </div>
+
+          <button
+            type="button"
+            onClick={handleLogout}
+            disabled={signingOut}
+            className="nos-btn-secondary w-full sm:w-auto"
+          >
+            <LogOut size={16} strokeWidth={1.75} aria-hidden="true" />
+            <span>{signingOut ? 'Saindo...' : 'Sair'}</span>
+          </button>
         </div>
 
-        <button
-          type="button"
-          onClick={handleLogout}
-          disabled={signingOut}
-          className="nos-btn-secondary w-full sm:w-auto"
-        >
-          <LogOut size={16} strokeWidth={1.75} aria-hidden="true" />
-          <span>{signingOut ? 'Saindo...' : 'Sair'}</span>
-        </button>
+        {logoutError ? (
+          <div
+            role="alert"
+            className="flex items-start gap-2.5 rounded-[12px] border border-[rgba(250,250,252,0.28)] bg-[var(--nos-elevated)] px-3.5 py-3 text-[14px] leading-[1.4] text-[var(--nos-ink-primary)]"
+          >
+            <AlertCircle
+              size={18}
+              strokeWidth={1.75}
+              aria-hidden="true"
+              className="mt-0.5 shrink-0 text-[var(--nos-ink-primary)]"
+            />
+            <span>{logoutError}</span>
+          </div>
+        ) : null}
       </section>
 
       <section aria-label="Módulos planejados" className="nos-card overflow-hidden">

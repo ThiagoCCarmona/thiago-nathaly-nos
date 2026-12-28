@@ -99,8 +99,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logout = useCallback(async () => {
     try {
       await apiFetch<{ ok: boolean }>('/api/auth/logout', { method: 'POST' });
-    } finally {
       setUser(null);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        setUser(null);
+        return;
+      }
+      throw error;
     }
   }, []);
 

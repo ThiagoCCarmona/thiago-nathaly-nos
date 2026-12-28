@@ -34,7 +34,7 @@ export function AppShell({ children }: { children?: ReactNode }) {
     <div className="min-h-[100dvh] bg-[var(--nos-canvas)] text-[var(--nos-ink-primary)] md:flex">
       <nav
         aria-label="Navegação principal"
-        className="nav-glass fixed inset-x-0 bottom-0 z-40 border-t border-[var(--nos-border-subtle)] px-1 pt-1.5 pb-[max(8px,env(safe-area-inset-bottom))] md:sticky md:top-0 md:bottom-auto md:inset-x-auto md:flex md:h-[100dvh] md:w-[224px] md:shrink-0 md:flex-col md:justify-between md:border-t-0 md:border-r md:bg-[var(--nos-surface)] md:px-3 md:py-5 md:backdrop-blur-none"
+        className="nav-glass fixed inset-x-0 bottom-0 z-40 border-t border-[var(--nos-border-subtle)] pt-1.5 pr-[max(8px,env(safe-area-inset-right))] pb-[max(12px,env(safe-area-inset-bottom))] pl-[max(8px,env(safe-area-inset-left))] md:sticky md:top-0 md:bottom-auto md:inset-x-auto md:flex md:h-[100dvh] md:w-[224px] md:shrink-0 md:flex-col md:justify-between md:border-t-0 md:border-r md:bg-[var(--nos-surface)] md:px-3 md:py-5 md:backdrop-blur-none"
       >
         <div className="hidden md:mb-6 md:flex md:items-center md:justify-between md:px-2">
           <BrandMark size={32} showWordmark />
@@ -102,7 +102,7 @@ export function AppShell({ children }: { children?: ReactNode }) {
           ) : null}
         </header>
 
-        <main className="mx-auto w-full max-w-[720px] flex-1 px-4 pt-5 pb-[calc(84px+max(12px,env(safe-area-inset-bottom)))] md:px-8 md:py-8 md:pb-10">
+        <main className="mx-auto w-full max-w-[720px] flex-1 px-4 pt-5 pb-[calc(88px+max(12px,env(safe-area-inset-bottom)))] md:px-8 md:py-8 md:pb-10">
           {children ?? <Outlet />}
         </main>
       </div>

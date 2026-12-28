@@ -103,6 +103,7 @@ describe('LoginPage', () => {
 
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('Usuário ou senha inválidos');
+    expect(alert.className).not.toMatch(/pink/i);
   });
 
   it('has no signup or forgot-password links and shows server reset note', async () => {

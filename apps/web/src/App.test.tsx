@@ -133,4 +133,79 @@ describe('App routing and auth guard', () => {
       }),
     );
   });
+
+  it('keeps user signed in and displays a neutral error alert when logout fails with 500', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/auth/me') {
+        return new Response(JSON.stringify({ user: thiagoUser }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url === '/api/auth/logout') {
+        return new Response(
+          JSON.stringify({ error: 'Falha ao encerrar sessão' }),
+          {
+            status: 500,
+            headers: { 'Content-Type': 'application/json' },
+          },
+        );
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={['/app/hub']}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    const logoutButton = await screen.findByRole('button', { name: /^sair$/i });
+    await user.click(logoutButton);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Falha ao encerrar sessão');
+    expect(alert.className).not.toMatch(/pink/i);
+    expect(
+      screen.getByRole('heading', { name: /^hub$/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('heading', { name: /entrar/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('clears local session and redirects to /login when logout returns 401', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/auth/me') {
+        return new Response(JSON.stringify({ user: thiagoUser }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url === '/api/auth/logout') {
+        return new Response(JSON.stringify({ error: 'Não autenticado' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={['/app/hub']}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    const logoutButton = await screen.findByRole('button', { name: /^sair$/i });
+    await user.click(logoutButton);
+
+    expect(
+      await screen.findByRole('heading', { name: /entrar/i }),
+    ).toBeInTheDocument();
+  });
 });

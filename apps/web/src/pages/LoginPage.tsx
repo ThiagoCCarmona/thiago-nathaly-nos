@@ -151,13 +151,13 @@ export function LoginPage() {
             {error ? (
               <div
                 role="alert"
-                className="flex items-start gap-2.5 rounded-[12px] border border-[rgba(255,77,148,0.35)] bg-[var(--nos-pink-soft)] px-3.5 py-3 text-[14px] leading-[1.4] text-[var(--nos-pink-text)]"
+                className="flex items-start gap-2.5 rounded-[12px] border border-[rgba(250,250,252,0.28)] bg-[var(--nos-elevated)] px-3.5 py-3 text-[14px] leading-[1.4] text-[var(--nos-ink-primary)]"
               >
                 <AlertCircle
                   size={18}
                   strokeWidth={1.75}
                   aria-hidden="true"
-                  className="mt-0.5 shrink-0"
+                  className="mt-0.5 shrink-0 text-[var(--nos-ink-primary)]"
                 />
                 <span>{error}</span>
               </div>

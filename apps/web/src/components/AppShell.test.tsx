@@ -70,6 +70,9 @@ describe('AppShell', () => {
     expect(
       within(nav).getByRole('link', { name: 'Chat' }),
     ).not.toHaveAttribute('aria-current');
+    expect(nav.className).toContain('pb-[max(12px,env(safe-area-inset-bottom))]');
+    expect(nav.className).toContain('pl-[max(8px,env(safe-area-inset-left))]');
+    expect(nav.className).toContain('pr-[max(8px,env(safe-area-inset-right))]');
   });
 
   it('marks the active nested tab with aria-current="page" and does not mark Início', async () => {

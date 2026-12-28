@@ -1,5 +1,6 @@
 /// <reference lib="webworker" />
 import { cleanupOutdatedCaches, precacheAndRoute } from 'workbox-precaching';
+import { toSafeSameOriginPath } from './lib/safe-path';
 
 declare const self: ServiceWorkerGlobalScope & {
   __WB_MANIFEST: Array<{
@@ -13,17 +14,6 @@ interface PushPayload {
   body?: string;
   deepLink?: string;
   tag?: string;
-}
-
-function toSafeSameOriginPath(raw?: string): string {
-  if (!raw || typeof raw !== 'string') {
-    return '/app';
-  }
-  const trimmed = raw.trim();
-  if (!trimmed.startsWith('/') || trimmed.startsWith('//')) {
-    return '/app';
-  }
-  return trimmed;
 }
 
 cleanupOutdatedCaches();
@@ -56,7 +46,7 @@ self.addEventListener('push', (event) => {
       ? payload.title
       : 'Nós';
   const body = typeof payload.body === 'string' ? payload.body : '';
-  const deepLink = toSafeSameOriginPath(payload.deepLink);
+  const deepLink = toSafeSameOriginPath(payload.deepLink, self.location.origin);
 
   event.waitUntil(
     self.registration.showNotification(title, {
@@ -73,7 +63,7 @@ self.addEventListener('notificationclick', (event) => {
   event.notification.close();
 
   const data = event.notification.data as { deepLink?: string } | undefined;
-  const targetPath = toSafeSameOriginPath(data?.deepLink);
+  const targetPath = toSafeSameOriginPath(data?.deepLink, self.location.origin);
   const targetUrl = new URL(targetPath, self.location.origin).href;
 
   event.waitUntil(
