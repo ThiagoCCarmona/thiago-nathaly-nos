@@ -350,4 +350,138 @@ describe('NosPage', () => {
     expect(alert).toHaveTextContent('1 foto falhou ao enviar (1 adicionada).');
     expect(alert.className).not.toMatch(/pink/i);
   });
+
+  it('switches between WAI-ARIA tabs Linha do Tempo, Ideias, and Metas with keyboard support', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const rawUrl = typeof input === 'string' ? input : input.toString();
+      const url = new URL(rawUrl, 'http://localhost');
+      if (url.pathname === '/api/auth/me') {
+        return new Response(JSON.stringify({ user: thiagoUser }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.pathname === '/api/timeline') {
+        return new Response(JSON.stringify({ items: initialItems }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.pathname === '/api/ideas') {
+        return new Response(JSON.stringify({ ideas: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.pathname === '/api/goals') {
+        return new Response(JSON.stringify({ goals: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={['/app/nos']}>
+        <AuthProvider>
+          <NosPage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    const timelineTab = await screen.findByRole('tab', {
+      name: 'Linha do Tempo',
+    });
+    const ideasTab = screen.getByRole('tab', { name: 'Ideias' });
+    const goalsTab = screen.getByRole('tab', { name: 'Metas' });
+
+    expect(timelineTab).toHaveAttribute('aria-selected', 'true');
+    expect(ideasTab).toHaveAttribute('aria-selected', 'false');
+    expect(goalsTab).toHaveAttribute('aria-selected', 'false');
+    expect(
+      await screen.findByText('Primeiro Natal juntos'),
+    ).toBeInTheDocument();
+
+    // Move to Ideias via keyboard ArrowRight
+    timelineTab.focus();
+    await user.keyboard('{ArrowRight}');
+    expect(ideasTab).toHaveAttribute('aria-selected', 'true');
+    expect(ideasTab).toHaveFocus();
+    expect(
+      screen.getByRole('tabpanel', { name: 'Ideias' }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', { name: /^dates$/i }),
+    ).toBeInTheDocument();
+
+    // Switch to Metas via click
+    await user.click(goalsTab);
+    expect(goalsTab).toHaveAttribute('aria-selected', 'true');
+    expect(
+      screen.getByRole('tabpanel', { name: 'Metas' }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', { name: /nova meta/i }),
+    ).toBeInTheDocument();
+  });
+
+  it('opens directly on Ideias (with ?sub=presentes) and Metas via URL deep links', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const rawUrl = typeof input === 'string' ? input : input.toString();
+      const url = new URL(rawUrl, 'http://localhost');
+      if (url.pathname === '/api/auth/me') {
+        return new Response(JSON.stringify({ user: thiagoUser }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.pathname === '/api/ideas') {
+        return new Response(JSON.stringify({ ideas: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.pathname === '/api/goals') {
+        return new Response(JSON.stringify({ goals: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/app/nos?tab=ideias&sub=presentes']}>
+        <AuthProvider>
+          <NosPage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    expect(
+      await screen.findByRole('tab', { name: 'Ideias' }),
+    ).toHaveAttribute('aria-selected', 'true');
+    expect(
+      await screen.findByRole('button', { name: /desejos da nathaly/i }),
+    ).toBeInTheDocument();
+
+    unmount();
+
+    render(
+      <MemoryRouter initialEntries={['/app/nos?tab=metas']}>
+        <AuthProvider>
+          <NosPage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    expect(
+      await screen.findByRole('tab', { name: 'Metas' }),
+    ).toHaveAttribute('aria-selected', 'true');
+    expect(
+      await screen.findByRole('button', { name: /nova meta/i }),
+    ).toBeInTheDocument();
+  });
 });
