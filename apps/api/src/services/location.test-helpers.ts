@@ -10,6 +10,8 @@ import {
   type LocationHistoryInsert,
   type LocationRepository,
   type LocationStateRecord,
+  type LocationUpdateContext,
+  type LocationUpdateResult,
   type LocationUserRecord,
   type PendingCommandFlags,
   type SavedPlaceRecord,
@@ -74,6 +76,38 @@ export function createInMemoryLocationRepository(
   const placesById = new Map<string, SavedPlaceRecord>();
   const history: StoredLocationHistoryEntry[] = [];
   const pendingByUsername = new Map<CoupleUsername, PendingCommandFlags>();
+  const userLocks = new Map<string, Promise<void>>();
+
+  async function withUserLock<T>(
+    userId: string,
+    fn: () => T | Promise<T>,
+  ): Promise<T> {
+    const previous = userLocks.get(userId) ?? Promise.resolve();
+    let release!: () => void;
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const tail = previous.then(() => current);
+    userLocks.set(userId, tail);
+    await previous;
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (userLocks.get(userId) === tail) {
+        userLocks.delete(userId);
+      }
+    }
+  }
+
+  function listSortedPlacesSync(): SavedPlaceRecord[] {
+    return [...placesById.values()]
+      .sort((a, b) => {
+        const diff = a.createdAt.getTime() - b.createdAt.getTime();
+        return diff !== 0 ? diff : a.id.localeCompare(b.id);
+      })
+      .map(clonePlace);
+  }
 
   function getFlags(username: CoupleUsername): PendingCommandFlags {
     let flags = pendingByUsername.get(username);
@@ -116,55 +150,95 @@ export function createInMemoryLocationRepository(
       return [...statesByUserId.values()].map(cloneState);
     },
 
-    async findLocationState(
+    async applyLocationUpdate<T>(
       userId: string,
-    ): Promise<LocationStateRecord | null> {
-      if (!isUuid(userId)) {
-        return null;
-      }
-      const existing = statesByUserId.get(userId);
-      return existing ? cloneState(existing) : null;
-    },
+      mutate: (ctx: LocationUpdateContext) => LocationUpdateResult<T>,
+    ): Promise<T> {
+      return withUserLock(userId, () => {
+        const existing = statesByUserId.get(userId);
+        const result = mutate({
+          state: existing ? cloneState(existing) : null,
+          places: listSortedPlacesSync(),
+        });
 
-    async upsertLocationState(
-      state: LocationStateRecord,
-    ): Promise<LocationStateRecord> {
-      const stored = cloneState(state);
-      statesByUserId.set(state.userId, stored);
-      return cloneState(stored);
-    },
+        if (result.historyEntry) {
+          history.push({
+            id: randomUUID(),
+            userId: result.historyEntry.userId,
+            lat: result.historyEntry.lat,
+            lng: result.historyEntry.lng,
+            accuracy: result.historyEntry.accuracy,
+            battery: result.historyEntry.battery,
+            recordedAt: new Date(result.historyEntry.recordedAt.getTime()),
+          });
+        }
 
-    async insertHistoryEntry(entry: LocationHistoryInsert): Promise<void> {
-      history.push({
-        id: randomUUID(),
-        userId: entry.userId,
-        lat: entry.lat,
-        lng: entry.lng,
-        accuracy: entry.accuracy,
-        battery: entry.battery,
-        recordedAt: new Date(entry.recordedAt.getTime()),
+        if (result.pruneHistoryBefore) {
+          const cutoffMs = result.pruneHistoryBefore.getTime();
+          for (let i = history.length - 1; i >= 0; i -= 1) {
+            if (history[i]!.recordedAt.getTime() < cutoffMs) {
+              history.splice(i, 1);
+            }
+          }
+        }
+
+        if (result.stateUpdate) {
+          const update = result.stateUpdate;
+          const current = statesByUserId.get(userId);
+          // Mirror PG onConflictDoUpdate: never overwrite sharingPaused during ingestion.
+          statesByUserId.set(
+            userId,
+            cloneState({
+              userId,
+              lat: update.lat,
+              lng: update.lng,
+              accuracy: update.accuracy,
+              battery: update.battery,
+              recordedAt: update.recordedAt,
+              sharingPaused: current?.sharingPaused ?? false,
+              insidePlaceIdsJson: update.insidePlaceIdsJson,
+              lastTransitionJson: update.lastTransitionJson,
+              updatedAt: update.updatedAt,
+            }),
+          );
+        }
+
+        return result.output;
       });
     },
 
-    async pruneHistoryBefore(cutoff: Date): Promise<number> {
-      const cutoffMs = cutoff.getTime();
-      let removed = 0;
-      for (let i = history.length - 1; i >= 0; i -= 1) {
-        if (history[i]!.recordedAt.getTime() < cutoffMs) {
-          history.splice(i, 1);
-          removed += 1;
-        }
-      }
-      return removed;
+    async updateSharingPaused(
+      userId: string,
+      paused: boolean,
+      updatedAt: Date,
+    ): Promise<LocationStateRecord> {
+      return withUserLock(userId, () => {
+        const current = statesByUserId.get(userId);
+        const next: LocationStateRecord = current
+          ? {
+              ...cloneState(current),
+              sharingPaused: paused,
+              updatedAt: new Date(updatedAt.getTime()),
+            }
+          : {
+              userId,
+              lat: null,
+              lng: null,
+              accuracy: null,
+              battery: null,
+              recordedAt: null,
+              sharingPaused: paused,
+              insidePlaceIdsJson: [],
+              lastTransitionJson: {},
+              updatedAt: new Date(updatedAt.getTime()),
+            };
+        statesByUserId.set(userId, cloneState(next));
+        return cloneState(next);
+      });
     },
 
     async listSavedPlaces(): Promise<SavedPlaceRecord[]> {
-      return [...placesById.values()]
-        .sort((a, b) => {
-          const diff = a.createdAt.getTime() - b.createdAt.getTime();
-          return diff !== 0 ? diff : a.id.localeCompare(b.id);
-        })
-        .map(clonePlace);
+      return listSortedPlacesSync();
     },
 
     async findSavedPlaceById(id: string): Promise<SavedPlaceRecord | null> {

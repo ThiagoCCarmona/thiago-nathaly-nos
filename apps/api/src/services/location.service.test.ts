@@ -662,6 +662,180 @@ describe('LocationService', () => {
     expect(commands[0]?.action).toBe('setWaypoints');
   });
 
+  it('guards _type: transition with accuracy <= 100m while allowing omitted acc', async () => {
+    const { locationService, notifySpy, now, advanceMs } =
+      await setupLocationFixture();
+
+    const casa = await locationService.createSavedPlace({
+      name: 'Casa',
+      lat: CASA_LAT,
+      lng: CASA_LNG,
+      radiusMeters: 150,
+      notifyEnter: true,
+      notifyExit: true,
+      color: 'pink',
+    });
+
+    // Cell-tower jump with acc: 180 (> 100m) -> 0 alerts, still not inside Casa.
+    await locationService.ingestOwntracksPayload(
+      'nathaly',
+      {
+        _type: 'transition',
+        event: 'enter',
+        rid: casa.id,
+        lat: CASA_LAT,
+        lon: CASA_LNG,
+        acc: 180,
+      },
+      now(),
+    );
+    expect(notifySpy).toHaveBeenCalledTimes(0);
+    expect(
+      (await locationService.getOverview()).partners.find(
+        (p) => p.username === 'nathaly',
+      )?.insidePlaceIds,
+    ).toEqual([]);
+
+    // Omitted acc (CoreLocation native geofence) -> fires enter alert normally.
+    advanceMs(10_000);
+    await locationService.ingestOwntracksPayload(
+      'nathaly',
+      {
+        _type: 'transition',
+        event: 'enter',
+        rid: casa.id,
+      },
+      now(),
+    );
+    expect(notifySpy).toHaveBeenCalledTimes(1);
+    expect(notifySpy.mock.calls[0]?.[0].title).toContain('chegou em Casa');
+
+    // Leave transition with acc: 180 -> 0 exit alerts, stays inside Casa.
+    advanceMs(5 * 60_000);
+    await locationService.ingestOwntracksPayload(
+      'nathaly',
+      {
+        _type: 'transition',
+        event: 'leave',
+        rid: casa.id,
+        lat: shiftNorth(CASA_LAT, 300),
+        lon: CASA_LNG,
+        acc: 180,
+      },
+      now(),
+    );
+    expect(notifySpy).toHaveBeenCalledTimes(1);
+    expect(
+      (await locationService.getOverview()).partners.find(
+        (p) => p.username === 'nathaly',
+      )?.insidePlaceIds,
+    ).toEqual([casa.id]);
+
+    // Leave transition with acc: 20 (<= 100m) -> fires exit alert normally.
+    advanceMs(10_000);
+    await locationService.ingestOwntracksPayload(
+      'nathaly',
+      {
+        _type: 'transition',
+        event: 'leave',
+        rid: casa.id,
+        lat: shiftNorth(CASA_LAT, 300),
+        lon: CASA_LNG,
+        acc: 20,
+      },
+      now(),
+    );
+    expect(notifySpy).toHaveBeenCalledTimes(2);
+    expect(notifySpy.mock.calls[1]?.[0].title).toContain('saiu de Casa');
+  });
+
+  it('serializes concurrent transition + location pings per user and never lets pings overwrite sharingPaused', async () => {
+    const { locationService, notifySpy, now } = await setupLocationFixture();
+
+    const casa = await locationService.createSavedPlace({
+      name: 'Casa',
+      lat: CASA_LAT,
+      lng: CASA_LNG,
+      radiusMeters: 150,
+      notifyEnter: true,
+      notifyExit: true,
+      color: 'pink',
+    });
+
+    // Concurrent _type: 'transition' (enter) + _type: 'location' inside radius -> exactly 1 alert.
+    await Promise.all([
+      locationService.ingestOwntracksPayload(
+        'nathaly',
+        {
+          _type: 'transition',
+          event: 'enter',
+          rid: casa.id,
+          lat: CASA_LAT,
+          lon: CASA_LNG,
+          acc: 15,
+        },
+        now(),
+      ),
+      locationService.ingestOwntracksPayload(
+        'nathaly',
+        {
+          _type: 'location',
+          lat: CASA_LAT,
+          lon: CASA_LNG,
+          acc: 15,
+        },
+        now(),
+      ),
+    ]);
+    expect(notifySpy).toHaveBeenCalledTimes(1);
+
+    // Concurrent ping + setSharingPaused(true) must never revert sharingPaused back to false.
+    await Promise.all([
+      locationService.ingestOwntracksPayload(
+        'nathaly',
+        {
+          _type: 'location',
+          lat: shiftNorth(CASA_LAT, 400),
+          lon: CASA_LNG,
+          acc: 10,
+          batt: 60,
+        },
+        now(),
+      ),
+      locationService.setSharingPaused('nathaly', true),
+    ]);
+    const afterRace = (await locationService.getOverview()).partners.find(
+      (p) => p.username === 'nathaly',
+    )!;
+    expect(afterRace).toMatchObject({
+      sharingPaused: true,
+      lat: null,
+      lng: null,
+      accuracy: null,
+      battery: null,
+      insidePlaceIds: [],
+      insidePlaceNames: [],
+    });
+
+    // Subsequent ping while paused also preserves sharingPaused === true.
+    await locationService.ingestOwntracksPayload(
+      'nathaly',
+      {
+        _type: 'location',
+        lat: CASA_LAT,
+        lon: CASA_LNG,
+        acc: 10,
+        batt: 55,
+      },
+      now(),
+    );
+    expect(
+      (await locationService.getOverview()).partners.find(
+        (p) => p.username === 'nathaly',
+      )?.sharingPaused,
+    ).toBe(true);
+  });
+
   it('returns false/null cleanly for non-UUID place identifiers', async () => {
     const { locationService } = await setupLocationFixture();
     expect(

@@ -140,16 +140,52 @@ export interface PendingCommandFlags {
   pendingLocationRequest: boolean;
 }
 
+export interface LocationStateMutation {
+  lat: number | null;
+  lng: number | null;
+  accuracy: number | null;
+  battery: number | null;
+  recordedAt: Date | null;
+  insidePlaceIdsJson: string[];
+  lastTransitionJson: Record<string, LocationTransitionEntry>;
+  updatedAt: Date;
+}
+
+export interface LocationUpdateContext {
+  state: LocationStateRecord | null;
+  places: SavedPlaceRecord[];
+}
+
+export interface LocationUpdateResult<T> {
+  historyEntry?: LocationHistoryInsert;
+  pruneHistoryBefore?: Date;
+  stateUpdate?: LocationStateMutation;
+  output: T;
+}
+
 export interface LocationRepository {
   listCoupleUsers(): Promise<LocationUserRecord[]>;
   findUserByUsername(
     username: CoupleUsername,
   ): Promise<LocationUserRecord | null>;
   listLocationStates(): Promise<LocationStateRecord[]>;
-  findLocationState(userId: string): Promise<LocationStateRecord | null>;
-  upsertLocationState(state: LocationStateRecord): Promise<LocationStateRecord>;
-  insertHistoryEntry(entry: LocationHistoryInsert): Promise<void>;
-  pruneHistoryBefore(cutoff: Date): Promise<number>;
+  /**
+   * Executes a per-user locked read-modify-write inside a DB transaction
+   * (locking `users` row `FOR UPDATE` first). Never overwrites `sharingPaused`.
+   */
+  applyLocationUpdate<T>(
+    userId: string,
+    mutate: (ctx: LocationUpdateContext) => LocationUpdateResult<T>,
+  ): Promise<T>;
+  /**
+   * Atomically updates only `sharingPaused` (and `updatedAt`) under the same
+   * per-user `users` row `FOR UPDATE` lock so concurrent GPS pings cannot clobber it.
+   */
+  updateSharingPaused(
+    userId: string,
+    paused: boolean,
+    updatedAt: Date,
+  ): Promise<LocationStateRecord>;
   listSavedPlaces(): Promise<SavedPlaceRecord[]>;
   findSavedPlaceById(id: string): Promise<SavedPlaceRecord | null>;
   createSavedPlace(
@@ -494,102 +530,157 @@ export function createPgLocationRepository(
       }));
     },
 
-    async findLocationState(
+    async applyLocationUpdate<T>(
       userId: string,
-    ): Promise<LocationStateRecord | null> {
-      if (!isUuid(userId)) {
-        return null;
-      }
-      const [row] = await db
-        .select()
-        .from(locationStates)
-        .where(eq(locationStates.userId, userId))
-        .limit(1);
-      if (!row) {
-        return null;
-      }
-      return {
-        userId: row.userId,
-        lat: row.lat,
-        lng: row.lng,
-        accuracy: row.accuracy,
-        battery: row.battery,
-        recordedAt: row.recordedAt,
-        sharingPaused: row.sharingPaused,
-        insidePlaceIdsJson: row.insidePlaceIdsJson,
-        lastTransitionJson: row.lastTransitionJson,
-        updatedAt: row.updatedAt,
-      };
-    },
+      mutate: (ctx: LocationUpdateContext) => LocationUpdateResult<T>,
+    ): Promise<T> {
+      return db.transaction(async (tx) => {
+        await tx
+          .select({ id: users.id })
+          .from(users)
+          .where(eq(users.id, userId))
+          .for('update')
+          .limit(1);
 
-    async upsertLocationState(
-      state: LocationStateRecord,
-    ): Promise<LocationStateRecord> {
-      const [row] = await db
-        .insert(locationStates)
-        .values({
-          userId: state.userId,
-          lat: state.lat,
-          lng: state.lng,
-          accuracy: state.accuracy,
-          battery: state.battery,
-          recordedAt: state.recordedAt,
-          sharingPaused: state.sharingPaused,
-          insidePlaceIdsJson: state.insidePlaceIdsJson,
-          lastTransitionJson: state.lastTransitionJson,
-          updatedAt: state.updatedAt,
-        })
-        .onConflictDoUpdate({
-          target: locationStates.userId,
-          set: {
-            lat: state.lat,
-            lng: state.lng,
-            accuracy: state.accuracy,
-            battery: state.battery,
-            recordedAt: state.recordedAt,
-            sharingPaused: state.sharingPaused,
-            insidePlaceIdsJson: state.insidePlaceIdsJson,
-            lastTransitionJson: state.lastTransitionJson,
-            updatedAt: state.updatedAt,
-          },
-        })
-        .returning();
+        const [stateRow] = await tx
+          .select()
+          .from(locationStates)
+          .where(eq(locationStates.userId, userId))
+          .limit(1);
 
-      if (!row) {
-        throw new Error('Failed to upsert location state');
-      }
-      return {
-        userId: row.userId,
-        lat: row.lat,
-        lng: row.lng,
-        accuracy: row.accuracy,
-        battery: row.battery,
-        recordedAt: row.recordedAt,
-        sharingPaused: row.sharingPaused,
-        insidePlaceIdsJson: row.insidePlaceIdsJson,
-        lastTransitionJson: row.lastTransitionJson,
-        updatedAt: row.updatedAt,
-      };
-    },
+        const places = await tx
+          .select({
+            id: savedPlaces.id,
+            name: savedPlaces.name,
+            lat: savedPlaces.lat,
+            lng: savedPlaces.lng,
+            radiusMeters: savedPlaces.radiusMeters,
+            notifyEnter: savedPlaces.notifyEnter,
+            notifyExit: savedPlaces.notifyExit,
+            color: savedPlaces.color,
+            createdAt: savedPlaces.createdAt,
+          })
+          .from(savedPlaces)
+          .orderBy(asc(savedPlaces.createdAt), asc(savedPlaces.id));
 
-    async insertHistoryEntry(entry: LocationHistoryInsert): Promise<void> {
-      await db.insert(locationHistory).values({
-        id: randomUUID(),
-        userId: entry.userId,
-        lat: entry.lat,
-        lng: entry.lng,
-        accuracy: entry.accuracy,
-        battery: entry.battery,
-        recordedAt: entry.recordedAt,
+        const state: LocationStateRecord | null = stateRow
+          ? {
+              userId: stateRow.userId,
+              lat: stateRow.lat,
+              lng: stateRow.lng,
+              accuracy: stateRow.accuracy,
+              battery: stateRow.battery,
+              recordedAt: stateRow.recordedAt,
+              sharingPaused: stateRow.sharingPaused,
+              insidePlaceIdsJson: stateRow.insidePlaceIdsJson,
+              lastTransitionJson: stateRow.lastTransitionJson,
+              updatedAt: stateRow.updatedAt,
+            }
+          : null;
+
+        const result = mutate({ state, places });
+
+        if (result.historyEntry) {
+          await tx.insert(locationHistory).values({
+            id: randomUUID(),
+            userId: result.historyEntry.userId,
+            lat: result.historyEntry.lat,
+            lng: result.historyEntry.lng,
+            accuracy: result.historyEntry.accuracy,
+            battery: result.historyEntry.battery,
+            recordedAt: result.historyEntry.recordedAt,
+          });
+        }
+
+        if (result.pruneHistoryBefore) {
+          await tx
+            .delete(locationHistory)
+            .where(lt(locationHistory.recordedAt, result.pruneHistoryBefore));
+        }
+
+        if (result.stateUpdate) {
+          const update = result.stateUpdate;
+          // Intentionally omit `sharingPaused` from onConflictDoUpdate so pings never clobber privacy state.
+          await tx
+            .insert(locationStates)
+            .values({
+              userId,
+              lat: update.lat,
+              lng: update.lng,
+              accuracy: update.accuracy,
+              battery: update.battery,
+              recordedAt: update.recordedAt,
+              sharingPaused: false,
+              insidePlaceIdsJson: update.insidePlaceIdsJson,
+              lastTransitionJson: update.lastTransitionJson,
+              updatedAt: update.updatedAt,
+            })
+            .onConflictDoUpdate({
+              target: locationStates.userId,
+              set: {
+                lat: update.lat,
+                lng: update.lng,
+                accuracy: update.accuracy,
+                battery: update.battery,
+                recordedAt: update.recordedAt,
+                insidePlaceIdsJson: update.insidePlaceIdsJson,
+                lastTransitionJson: update.lastTransitionJson,
+                updatedAt: update.updatedAt,
+              },
+            });
+        }
+
+        return result.output;
       });
     },
 
-    async pruneHistoryBefore(cutoff: Date): Promise<number> {
-      const deleted = await db
-        .delete(locationHistory)
-        .where(lt(locationHistory.recordedAt, cutoff))
-        .returning({ id: locationHistory.id });
-      return deleted.length;
+    async updateSharingPaused(
+      userId: string,
+      paused: boolean,
+      updatedAt: Date,
+    ): Promise<LocationStateRecord> {
+      return db.transaction(async (tx) => {
+        await tx
+          .select({ id: users.id })
+          .from(users)
+          .where(eq(users.id, userId))
+          .for('update')
+          .limit(1);
+
+        const [row] = await tx
+          .insert(locationStates)
+          .values({
+            userId,
+            sharingPaused: paused,
+            insidePlaceIdsJson: [],
+            lastTransitionJson: {},
+            updatedAt,
+          })
+          .onConflictDoUpdate({
+            target: locationStates.userId,
+            set: {
+              sharingPaused: paused,
+              updatedAt,
+            },
+          })
+          .returning();
+
+        if (!row) {
+          throw new Error('Failed to update sharingPaused state');
+        }
+        return {
+          userId: row.userId,
+          lat: row.lat,
+          lng: row.lng,
+          accuracy: row.accuracy,
+          battery: row.battery,
+          recordedAt: row.recordedAt,
+          sharingPaused: row.sharingPaused,
+          insidePlaceIdsJson: row.insidePlaceIdsJson,
+          lastTransitionJson: row.lastTransitionJson,
+          updatedAt: row.updatedAt,
+        };
+      });
     },
 
     async listSavedPlaces(): Promise<SavedPlaceRecord[]> {
@@ -676,6 +767,14 @@ export function createPgLocationRepository(
           throw new Error('Failed to create saved place');
         }
 
+        // Lock couple users in deterministic id order to avoid deadlocks across concurrent mutations.
+        await tx
+          .select({ id: users.id })
+          .from(users)
+          .where(inArray(users.username, [...COUPLE_USERNAMES]))
+          .orderBy(asc(users.id))
+          .for('update');
+
         await tx
           .update(users)
           .set({ pendingWaypointsSync: true })
@@ -729,6 +828,14 @@ export function createPgLocationRepository(
           return null;
         }
 
+        // Lock couple users in deterministic id order to avoid deadlocks across concurrent mutations.
+        await tx
+          .select({ id: users.id })
+          .from(users)
+          .where(inArray(users.username, [...COUPLE_USERNAMES]))
+          .orderBy(asc(users.id))
+          .for('update');
+
         await tx
           .update(users)
           .set({ pendingWaypointsSync: true })
@@ -752,6 +859,14 @@ export function createPgLocationRepository(
         if (!deleted) {
           return false;
         }
+
+        // Lock couple users in deterministic id order to avoid deadlocks across concurrent mutations.
+        await tx
+          .select({ id: users.id })
+          .from(users)
+          .where(inArray(users.username, [...COUPLE_USERNAMES]))
+          .orderBy(asc(users.id))
+          .for('update');
 
         await tx
           .update(users)
@@ -1008,178 +1123,222 @@ export function createLocationService(
 
       const nowMs = now.getTime();
       const cutoff = new Date(nowMs - LOCATION_HISTORY_RETENTION_MS);
-      const [existingState, places] = await Promise.all([
-        repo.findLocationState(user.id),
-        repo.listSavedPlaces(),
-      ]);
 
-      const baseState = existingState ?? defaultState(user.id, now);
-      const insideSet = new Set(baseState.insidePlaceIdsJson);
-      const lastTransitions: Record<string, LocationTransitionEntry> = {
-        ...baseState.lastTransitionJson,
-      };
-      const alerts: PendingGeofenceAlert[] = [];
-      let nextState: LocationStateRecord = {
-        ...baseState,
-        insidePlaceIdsJson: [...baseState.insidePlaceIdsJson],
-        lastTransitionJson: lastTransitions,
-        updatedAt: now,
-      };
-      let shouldPersistState = false;
-      let shouldBroadcast = false;
-
-      if (payloadType === 'location') {
-        const parsed = owntracksLocationSchema.safeParse(payload);
-        if (!parsed.success) {
-          throw new LocationValidationError(
-            parsed.error.issues[0]?.message ?? 'Payload de localização inválido',
-          );
-        }
-
-        const data = parsed.data;
-        const battery = normalizeBattery(data.batt);
-        const accuracy = data.acc ?? null;
-        const recordedAt =
-          data.tst !== undefined ? new Date(data.tst * 1000) : new Date(nowMs);
-
-        await repo.insertHistoryEntry({
-          userId: user.id,
-          lat: data.lat,
-          lng: data.lon,
-          accuracy,
-          battery,
-          recordedAt,
-        });
-        await repo.pruneHistoryBefore(cutoff);
-
-        if (data.acc === undefined || data.acc <= GEOFENCE_MAX_ACCURACY_METERS) {
-          for (const place of places) {
-            const distance = haversineMeters(
-              data.lat,
-              data.lon,
-              place.lat,
-              place.lng,
-            );
-            const isInside = insideSet.has(place.id);
-            const inCooldown = isInCooldown(lastTransitions[place.id], nowMs);
-
-            if (!isInside && distance <= place.radiusMeters && !inCooldown) {
-              insideSet.add(place.id);
-              lastTransitions[place.id] = {
-                event: 'enter',
-                at: now.toISOString(),
-              };
-              if (place.notifyEnter && !baseState.sharingPaused) {
-                alerts.push({ place, event: 'enter' });
+      const { alerts, shouldBroadcast } =
+        payloadType === 'location'
+          ? await (() => {
+              const parsed = owntracksLocationSchema.safeParse(payload);
+              if (!parsed.success) {
+                throw new LocationValidationError(
+                  parsed.error.issues[0]?.message ??
+                    'Payload de localização inválido',
+                );
               }
-            } else if (
-              isInside &&
-              distance > place.radiusMeters + GEOFENCE_EXIT_HYSTERESIS_METERS &&
-              !inCooldown
-            ) {
-              insideSet.delete(place.id);
-              lastTransitions[place.id] = {
-                event: 'leave',
-                at: now.toISOString(),
-              };
-              if (place.notifyExit && !baseState.sharingPaused) {
-                alerts.push({ place, event: 'leave' });
+              const data = parsed.data;
+              const battery = normalizeBattery(data.batt);
+              const accuracy = data.acc ?? null;
+              const recordedAt =
+                data.tst !== undefined
+                  ? new Date(data.tst * 1000)
+                  : new Date(nowMs);
+
+              return repo.applyLocationUpdate(user.id, ({ state, places }) => {
+                const baseState = state ?? defaultState(user.id, now);
+                const insideSet = new Set(baseState.insidePlaceIdsJson);
+                const lastTransitions: Record<string, LocationTransitionEntry> =
+                  { ...baseState.lastTransitionJson };
+                const pendingAlerts: PendingGeofenceAlert[] = [];
+
+                if (
+                  data.acc === undefined ||
+                  data.acc <= GEOFENCE_MAX_ACCURACY_METERS
+                ) {
+                  for (const place of places) {
+                    const distance = haversineMeters(
+                      data.lat,
+                      data.lon,
+                      place.lat,
+                      place.lng,
+                    );
+                    const isInside = insideSet.has(place.id);
+                    const inCooldown = isInCooldown(
+                      lastTransitions[place.id],
+                      nowMs,
+                    );
+
+                    if (
+                      !isInside &&
+                      distance <= place.radiusMeters &&
+                      !inCooldown
+                    ) {
+                      insideSet.add(place.id);
+                      lastTransitions[place.id] = {
+                        event: 'enter',
+                        at: now.toISOString(),
+                      };
+                      if (place.notifyEnter && !baseState.sharingPaused) {
+                        pendingAlerts.push({ place, event: 'enter' });
+                      }
+                    } else if (
+                      isInside &&
+                      distance >
+                        place.radiusMeters + GEOFENCE_EXIT_HYSTERESIS_METERS &&
+                      !inCooldown
+                    ) {
+                      insideSet.delete(place.id);
+                      lastTransitions[place.id] = {
+                        event: 'leave',
+                        at: now.toISOString(),
+                      };
+                      if (place.notifyExit && !baseState.sharingPaused) {
+                        pendingAlerts.push({ place, event: 'leave' });
+                      }
+                    }
+                  }
+                }
+
+                return {
+                  historyEntry: {
+                    userId: user.id,
+                    lat: data.lat,
+                    lng: data.lon,
+                    accuracy,
+                    battery,
+                    recordedAt,
+                  },
+                  pruneHistoryBefore: cutoff,
+                  stateUpdate: {
+                    lat: data.lat,
+                    lng: data.lon,
+                    accuracy,
+                    battery,
+                    recordedAt,
+                    insidePlaceIdsJson: [...insideSet],
+                    lastTransitionJson: lastTransitions,
+                    updatedAt: now,
+                  },
+                  output: {
+                    alerts: pendingAlerts,
+                    shouldBroadcast: !baseState.sharingPaused,
+                  },
+                };
+              });
+            })()
+          : await (() => {
+              const parsed = owntracksTransitionSchema.safeParse(payload);
+              if (!parsed.success) {
+                throw new LocationValidationError(
+                  parsed.error.issues[0]?.message ??
+                    'Payload de transição inválido',
+                );
               }
-            }
-          }
-        }
+              const data = parsed.data;
+              const recordedAt =
+                data.tst !== undefined
+                  ? new Date(data.tst * 1000)
+                  : new Date(nowMs);
+              const accurateEnough =
+                data.acc === undefined ||
+                data.acc <= GEOFENCE_MAX_ACCURACY_METERS;
 
-        nextState = {
-          ...nextState,
-          lat: data.lat,
-          lng: data.lon,
-          accuracy,
-          battery,
-          recordedAt,
-          insidePlaceIdsJson: [...insideSet],
-          lastTransitionJson: lastTransitions,
-          updatedAt: now,
-        };
-        shouldPersistState = true;
-        shouldBroadcast = !baseState.sharingPaused;
-      } else {
-        const parsed = owntracksTransitionSchema.safeParse(payload);
-        if (!parsed.success) {
-          throw new LocationValidationError(
-            parsed.error.issues[0]?.message ?? 'Payload de transição inválido',
-          );
-        }
+              return repo.applyLocationUpdate(user.id, ({ state, places }) => {
+                const baseState = state ?? defaultState(user.id, now);
+                const insideSet = new Set(baseState.insidePlaceIdsJson);
+                const lastTransitions: Record<string, LocationTransitionEntry> =
+                  { ...baseState.lastTransitionJson };
+                const pendingAlerts: PendingGeofenceAlert[] = [];
+                let lat = baseState.lat;
+                let lng = baseState.lng;
+                let accuracy = baseState.accuracy;
+                let nextRecordedAt = baseState.recordedAt;
+                let historyEntry: LocationHistoryInsert | undefined;
+                let shouldPersistState = false;
+                let broadcast = false;
 
-        const data = parsed.data;
-        const recordedAt =
-          data.tst !== undefined ? new Date(data.tst * 1000) : new Date(nowMs);
+                if (data.lat !== undefined && data.lon !== undefined) {
+                  accuracy = data.acc ?? null;
+                  lat = data.lat;
+                  lng = data.lon;
+                  nextRecordedAt = recordedAt;
+                  historyEntry = {
+                    userId: user.id,
+                    lat: data.lat,
+                    lng: data.lon,
+                    accuracy,
+                    battery: baseState.battery,
+                    recordedAt,
+                  };
+                  shouldPersistState = true;
+                  broadcast = !baseState.sharingPaused;
+                }
 
-        if (data.lat !== undefined && data.lon !== undefined) {
-          const accuracy = data.acc ?? null;
-          await repo.insertHistoryEntry({
-            userId: user.id,
-            lat: data.lat,
-            lng: data.lon,
-            accuracy,
-            battery: baseState.battery,
-            recordedAt,
-          });
-          nextState = {
-            ...nextState,
-            lat: data.lat,
-            lng: data.lon,
-            accuracy,
-            recordedAt,
-          };
-          shouldPersistState = true;
-          shouldBroadcast = !baseState.sharingPaused;
-        }
-        await repo.pruneHistoryBefore(cutoff);
+                const matchedPlace = accurateEnough
+                  ? matchTransitionPlace(places, data.rid, data.desc)
+                  : null;
+                if (matchedPlace) {
+                  const isInside = insideSet.has(matchedPlace.id);
+                  const inCooldown = isInCooldown(
+                    lastTransitions[matchedPlace.id],
+                    nowMs,
+                  );
 
-        const matchedPlace = matchTransitionPlace(places, data.rid, data.desc);
-        if (matchedPlace) {
-          const isInside = insideSet.has(matchedPlace.id);
-          const inCooldown = isInCooldown(
-            lastTransitions[matchedPlace.id],
-            nowMs,
-          );
+                  if (data.event === 'enter' && !isInside && !inCooldown) {
+                    insideSet.add(matchedPlace.id);
+                    lastTransitions[matchedPlace.id] = {
+                      event: 'enter',
+                      at: now.toISOString(),
+                    };
+                    shouldPersistState = true;
+                    broadcast = !baseState.sharingPaused;
+                    if (matchedPlace.notifyEnter && !baseState.sharingPaused) {
+                      pendingAlerts.push({
+                        place: matchedPlace,
+                        event: 'enter',
+                      });
+                    }
+                  } else if (
+                    data.event === 'leave' &&
+                    isInside &&
+                    !inCooldown
+                  ) {
+                    insideSet.delete(matchedPlace.id);
+                    lastTransitions[matchedPlace.id] = {
+                      event: 'leave',
+                      at: now.toISOString(),
+                    };
+                    shouldPersistState = true;
+                    broadcast = !baseState.sharingPaused;
+                    if (matchedPlace.notifyExit && !baseState.sharingPaused) {
+                      pendingAlerts.push({
+                        place: matchedPlace,
+                        event: 'leave',
+                      });
+                    }
+                  }
+                }
 
-          if (data.event === 'enter' && !isInside && !inCooldown) {
-            insideSet.add(matchedPlace.id);
-            lastTransitions[matchedPlace.id] = {
-              event: 'enter',
-              at: now.toISOString(),
-            };
-            shouldPersistState = true;
-            shouldBroadcast = !baseState.sharingPaused;
-            if (matchedPlace.notifyEnter && !baseState.sharingPaused) {
-              alerts.push({ place: matchedPlace, event: 'enter' });
-            }
-          } else if (data.event === 'leave' && isInside && !inCooldown) {
-            insideSet.delete(matchedPlace.id);
-            lastTransitions[matchedPlace.id] = {
-              event: 'leave',
-              at: now.toISOString(),
-            };
-            shouldPersistState = true;
-            shouldBroadcast = !baseState.sharingPaused;
-            if (matchedPlace.notifyExit && !baseState.sharingPaused) {
-              alerts.push({ place: matchedPlace, event: 'leave' });
-            }
-          }
-
-          nextState = {
-            ...nextState,
-            insidePlaceIdsJson: [...insideSet],
-            lastTransitionJson: lastTransitions,
-            updatedAt: now,
-          };
-        }
-      }
-
-      if (shouldPersistState) {
-        await repo.upsertLocationState(nextState);
-      }
+                return {
+                  historyEntry,
+                  pruneHistoryBefore: cutoff,
+                  stateUpdate: shouldPersistState
+                    ? {
+                        lat,
+                        lng,
+                        accuracy,
+                        battery: baseState.battery,
+                        recordedAt: nextRecordedAt,
+                        insidePlaceIdsJson: [...insideSet],
+                        lastTransitionJson: lastTransitions,
+                        updatedAt: now,
+                      }
+                    : undefined,
+                  output: {
+                    alerts: pendingAlerts,
+                    shouldBroadcast: broadcast,
+                  },
+                };
+              });
+            })();
 
       if (shouldBroadcast) {
         await buildOverviewAndBroadcast(user.id);
@@ -1253,14 +1412,7 @@ export function createLocationService(
         throw new LocationNotFoundError('Usuário não encontrado');
       }
 
-      const now = clock();
-      const existing = await repo.findLocationState(user.id);
-      const next: LocationStateRecord = {
-        ...(existing ?? defaultState(user.id, now)),
-        sharingPaused: paused,
-        updatedAt: now,
-      };
-      await repo.upsertLocationState(next);
+      await repo.updateSharingPaused(user.id, paused, clock());
       await buildOverviewAndBroadcast(user.id);
     },
 
