@@ -161,6 +161,12 @@ function setupFetchMock() {
           headers: { 'Content-Type': 'application/json' },
         });
       }
+      if (url === '/api/notifications/presets' && method === 'GET') {
+        return new Response(JSON.stringify({ presets: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
 
       return new Response(null, { status: 404 });
     });
@@ -328,6 +334,12 @@ describe('HomePage', () => {
           headers: { 'Content-Type': 'application/json' },
         });
       }
+      if (url === '/api/notifications/presets') {
+        return new Response(JSON.stringify({ presets: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
       return new Response(null, { status: 404 });
     });
 
@@ -452,5 +464,107 @@ describe('HomePage', () => {
     const inlineAlert = within(countersSection).getByRole('alert');
     expect(inlineAlert).toHaveTextContent('Informe um título para o contador.');
     expect(inlineAlert.className).not.toMatch(/pink/i);
+  });
+
+  it('renders QuickPushBar with presets, link to settings, and sends a quick notification', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async (input, init) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        const method = init?.method ?? 'GET';
+        if (url === '/api/auth/me') {
+          return new Response(JSON.stringify({ user: thiagoUser }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (url === '/api/counters') {
+          return new Response(JSON.stringify({ counters: initialCounters }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (url.startsWith('/api/posts')) {
+          return new Response(JSON.stringify({ posts: initialPosts }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (url === '/api/avatars/profiles') {
+          return new Response(JSON.stringify({ profiles: initialProfiles }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (url === '/api/notifications/presets' && method === 'GET') {
+          return new Response(
+            JSON.stringify({
+              presets: [
+                {
+                  id: '00000000-0000-4000-b000-000000000001',
+                  title: 'Tô com saudade',
+                  body: 'Saudade!',
+                  icon: 'heart',
+                  sortOrder: 0,
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (
+          url ===
+            '/api/notifications/presets/00000000-0000-4000-b000-000000000001/send' &&
+          method === 'POST'
+        ) {
+          return new Response(
+            JSON.stringify({
+              id: 'n-home-1',
+              senderId: 'u-thiago',
+              senderUsername: 'thiago',
+              senderDisplayName: 'Thiago',
+              recipientId: 'u-nathaly',
+              recipientUsername: 'nathaly',
+              recipientDisplayName: 'Nathaly',
+              title: 'Tô com saudade',
+              body: 'Saudade!',
+              category: 'quick_push',
+              deepLink: '/app/hub/notificacoes',
+              createdAt: '2026-12-28T18:00:00.000Z',
+            }),
+            { status: 201, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(null, { status: 404 });
+      });
+
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={['/app']}>
+        <AuthProvider>
+          <HomePage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    const quickSection = await screen.findByRole('region', {
+      name: /notificações rápidas/i,
+    });
+    expect(
+      within(quickSection).getByRole('link', { name: /configurar/i }),
+    ).toHaveAttribute('href', '/app/hub/notificacoes');
+
+    const presetBtn = await within(quickSection).findByRole('button', {
+      name: 'Tô com saudade',
+    });
+    await user.click(presetBtn);
+
+    expect(await within(quickSection).findByRole('status')).toHaveTextContent(
+      /Tô com saudade.*Nathaly/i,
+    );
+    expect(fetchSpy).toHaveBeenCalledWith(
+      '/api/notifications/presets/00000000-0000-4000-b000-000000000001/send',
+      expect.objectContaining({ method: 'POST', credentials: 'include' }),
+    );
   });
 });

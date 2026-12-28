@@ -55,6 +55,12 @@ function mockAuthMe(user: typeof thiagoUser | null) {
         headers: { 'Content-Type': 'application/json' },
       });
     }
+    if (url === '/api/notifications/presets') {
+      return new Response(JSON.stringify({ presets: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
     return new Response(null, { status: 404 });
   });
 }

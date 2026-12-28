@@ -1,6 +1,7 @@
 import type { PartnerAvatarProfile } from '@nos/shared';
 import {
   AlertCircle,
+  Bell,
   CalendarDays,
   ChevronRight,
   Gift,
@@ -29,6 +30,13 @@ interface HubActionLink {
 }
 
 const HUB_SETTINGS_LINKS: readonly HubActionLink[] = [
+  {
+    title: 'Notificações & Push',
+    description: 'Web Push neste aparelho, atalhos rápidos e histórico de avisos.',
+    to: '/app/hub/notificacoes',
+    icon: Bell,
+    tone: 'pink',
+  },
   {
     title: 'Avatares & Molduras',
     description: 'Foto 1:1 com recorte, presets Neon Suave e molduras customizadas.',

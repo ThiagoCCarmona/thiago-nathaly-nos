@@ -35,6 +35,7 @@ import {
   type LightboxPhoto,
 } from '../components/PhotoLightbox';
 import { PostCard } from '../components/PostCard';
+import { QuickPushBar } from '../components/QuickPushBar';
 import { useAuth } from '../context/AuthContext';
 import {
   ApiError,
@@ -831,6 +832,8 @@ export function HomePage() {
           />
         )}
       </section>
+
+      <QuickPushBar />
 
       {/* Post composer */}
       <section aria-label="Novo post" className="nos-card p-4 sm:p-5">

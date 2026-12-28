@@ -2,10 +2,12 @@ import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { AppShell } from './components/AppShell';
 import { BrandMark } from './components/BrandMark';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { RealtimeProvider } from './context/RealtimeContext';
 import { AvatarStudioPage } from './pages/AvatarStudioPage';
 import { HomePage } from './pages/HomePage';
 import { LoginPage } from './pages/LoginPage';
 import { NosPage } from './pages/NosPage';
+import { NotificationsPage } from './pages/NotificationsPage';
 import {
   ChatPage,
   HubPage,
@@ -41,7 +43,11 @@ function RequireAuth() {
     );
   }
 
-  return <Outlet />;
+  return (
+    <RealtimeProvider>
+      <Outlet />
+    </RealtimeProvider>
+  );
 }
 
 export function App() {
@@ -59,6 +65,7 @@ export function App() {
             <Route path="mapa" element={<MapaPage />} />
             <Route path="hub" element={<HubPage />} />
             <Route path="hub/avatares" element={<AvatarStudioPage />} />
+            <Route path="hub/notificacoes" element={<NotificationsPage />} />
             <Route path="hub/vitrine" element={<ShowcaseSettingsPage />} />
             <Route path="*" element={<Navigate to="/app" replace />} />
           </Route>
