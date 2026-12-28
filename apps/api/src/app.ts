@@ -1,3 +1,4 @@
+import websocket from '@fastify/websocket';
 import { APP_DOMAIN } from '@nos/shared';
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { AppEnv } from './config/env.js';
@@ -7,14 +8,18 @@ import { avatarRoutes } from './routes/avatar.routes.js';
 import { healthRoutes } from './routes/health.routes.js';
 import { mediaRoutes } from './routes/media.routes.js';
 import { postsRoutes } from './routes/posts.routes.js';
+import { pushRoutes } from './routes/push.routes.js';
 import { showcaseRoutes } from './routes/showcase.routes.js';
 import { spaRoutes } from './routes/spa.routes.js';
 import { timelineRoutes } from './routes/timeline.routes.js';
 import { wellKnownRoutes } from './routes/well-known.routes.js';
+import { wsRoutes } from './routes/ws.routes.js';
 import type { AuthService } from './services/auth.service.js';
 import type { AvatarService } from './services/avatar.service.js';
 import type { MediaService } from './services/media.service.js';
 import type { PostsService } from './services/posts.service.js';
+import type { PushService } from './services/push.service.js';
+import type { RealtimeHub } from './services/realtime.hub.js';
 import type { ShowcaseService } from './services/showcase.service.js';
 import type { TimelineService } from './services/timeline.service.js';
 
@@ -26,6 +31,8 @@ export interface BuildAppOptions {
   timelineService?: TimelineService;
   showcaseService?: ShowcaseService;
   avatarService?: AvatarService;
+  realtimeHub?: RealtimeHub;
+  pushService?: PushService;
   checkDb: () => Promise<boolean>;
   webDistDir?: string;
   rateLimit?: {
@@ -33,6 +40,10 @@ export interface BuildAppOptions {
     timeWindow: string | number;
   };
   likeRateLimit?: {
+    max: number;
+    timeWindow: string | number;
+  };
+  pushRateLimit?: {
     max: number;
     timeWindow: string | number;
   };
@@ -91,6 +102,24 @@ export function buildApp(opts: BuildAppOptions): FastifyInstance {
   if (opts.avatarService) {
     app.register(avatarRoutes, {
       avatarService: opts.avatarService,
+    });
+  }
+  if (opts.realtimeHub) {
+    app.register(websocket, {
+      options: {
+        maxPayload: 16 * 1024,
+      },
+    });
+    app.register(wsRoutes, {
+      env: opts.env,
+      authService: opts.authService,
+      realtimeHub: opts.realtimeHub,
+    });
+  }
+  if (opts.pushService) {
+    app.register(pushRoutes, {
+      pushService: opts.pushService,
+      rateLimit: opts.pushRateLimit,
     });
   }
   app.register(wellKnownRoutes, { env: opts.env });

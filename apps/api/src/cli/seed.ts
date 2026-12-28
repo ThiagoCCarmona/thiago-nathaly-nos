@@ -14,6 +14,10 @@ import {
   createPgAvatarRepository,
 } from '../services/avatar.service.js';
 import { createPgMediaRepository } from '../services/media.service.js';
+import {
+  createPgPushRepository,
+  createPushService,
+} from '../services/push.service.js';
 
 const SEED_ENV_VAR_NAMES: Record<CoupleUsername, string> = {
   thiago: 'SEED_THIAGO_PASSWORD',
@@ -22,7 +26,7 @@ const SEED_ENV_VAR_NAMES: Record<CoupleUsername, string> = {
 
 /**
  * Idempotently seeds couple user accounts (when absent), the singleton `couple_settings` row,
- * and the built-in Neon Suave preset avatar frames.
+ * the built-in Neon Suave preset avatar frames, and default quick-send notification presets.
  * Fails clearly if a user does not exist yet and its corresponding seed password is missing.
  */
 export async function seedCoupleDatabase(deps: {
@@ -31,6 +35,7 @@ export async function seedCoupleDatabase(deps: {
   authService: Pick<AuthService, 'seedCoupleUsers'>;
   ensureCoupleSettings: () => Promise<void>;
   seedPresetFrames: () => Promise<void>;
+  seedQuickNotifications: () => Promise<void>;
 }): Promise<{ created: CoupleUsername[] }> {
   const passwordByUser: Record<CoupleUsername, string | undefined> = {
     thiago: deps.env.SEED_THIAGO_PASSWORD,
@@ -58,6 +63,7 @@ export async function seedCoupleDatabase(deps: {
 
   await deps.ensureCoupleSettings();
   await deps.seedPresetFrames();
+  await deps.seedQuickNotifications();
   return { created };
 }
 
@@ -79,17 +85,19 @@ async function main(): Promise<void> {
       createPgAvatarRepository(db),
       mediaRepo,
     );
+    const pushService = createPushService(createPgPushRepository(db), { env });
     const { created } = await seedCoupleDatabase({
       env,
       repo,
       authService,
       ensureCoupleSettings: () => insertSingletonCoupleSettings(db),
       seedPresetFrames: () => avatarService.seedPresetFrames(),
+      seedQuickNotifications: () => pushService.seedDefaultPresets(),
     });
     const createdLabel =
       created.length > 0 ? created.join(', ') : 'none (already seeded)';
     console.log(
-      `Seed completed. Created users: ${createdLabel}. Singleton couple_settings (id=1) and preset avatar frames ensured.`,
+      `Seed completed. Created users: ${createdLabel}. Singleton couple_settings (id=1), preset avatar frames, and default quick notifications ensured.`,
     );
   } finally {
     await pool.end();

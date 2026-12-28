@@ -19,6 +19,11 @@ import {
   createPostsService,
 } from './services/posts.service.js';
 import {
+  createPgPushRepository,
+  createPushService,
+} from './services/push.service.js';
+import { createRealtimeHub } from './services/realtime.hub.js';
+import {
   createPgShowcaseRepository,
   createShowcaseService,
 } from './services/showcase.service.js';
@@ -52,6 +57,11 @@ async function start(): Promise<void> {
     createPgAvatarRepository(db),
     mediaRepo,
   );
+  const realtimeHub = createRealtimeHub();
+  const pushService = createPushService(createPgPushRepository(db), {
+    env,
+    realtimeHub,
+  });
 
   // From apps/api/dist/server.js (or apps/api/src/server.ts), ../../web/dist resolves to apps/web/dist.
   const webDistDir =
@@ -75,6 +85,8 @@ async function start(): Promise<void> {
     timelineService,
     showcaseService,
     avatarService,
+    realtimeHub,
+    pushService,
     checkDb,
     webDistDir,
   });
