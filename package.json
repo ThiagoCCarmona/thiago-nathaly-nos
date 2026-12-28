@@ -1,0 +1,23 @@
+{
+  "name": "nos-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "test": "npm test --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "dev:api": "npm run dev --workspace=@nos/api",
+    "dev:web": "npm run dev --workspace=@nos/web",
+    "db:migrate": "npm run db:migrate --workspace=@nos/api",
+    "db:seed": "npm run db:seed --workspace=@nos/api",
+    "reset-password": "npm run reset-password --workspace=@nos/api",
+    "generate-vapid": "npm run generate-vapid --workspace=@nos/api"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.2"
+  }
+}
