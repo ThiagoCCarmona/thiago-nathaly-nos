@@ -272,4 +272,59 @@ describe('AvatarStudioPage', () => {
       expect.objectContaining({ method: 'DELETE' }),
     );
   });
+
+  it('wires WAI-ARIA tabpanel semantics and resets pending crop and delete confirmation on tab switch', async () => {
+    renderStudio();
+    const user = userEvent.setup();
+
+    const thiagoTab = await screen.findByRole('tab', { name: 'Thiago' });
+    const nathalyTab = screen.getByRole('tab', { name: 'Nathaly' });
+    expect(thiagoTab).toHaveAttribute('aria-controls', 'panel-avatar-editor');
+    expect(nathalyTab).toHaveAttribute('aria-controls', 'panel-avatar-editor');
+
+    const panel = screen.getByRole('tabpanel');
+    expect(panel).toHaveAttribute('id', 'panel-avatar-editor');
+    expect(panel).toHaveAttribute('aria-labelledby', 'tab-avatar-thiago');
+
+    // Open pending delete confirmation on custom frame
+    const customCard = screen
+      .getByText('Minha Moldura')
+      .closest('[data-frame-card]') as HTMLElement;
+    await user.click(
+      within(customCard).getByRole('button', {
+        name: /excluir moldura minha moldura/i,
+      }),
+    );
+    expect(
+      screen.getByRole('group', {
+        name: /confirmar exclusão da moldura minha moldura/i,
+      }),
+    ).toBeInTheDocument();
+
+    // Open pending 1:1 crop editor for Thiago
+    const fileInput = screen.getByLabelText(/escolher foto de avatar/i);
+    await user.upload(
+      fileInput,
+      new File(['img'], 'thiago.jpg', { type: 'image/jpeg' }),
+    );
+    expect(
+      await screen.findByRole('heading', { name: /ajustar recorte 1:1/i }),
+    ).toBeInTheDocument();
+
+    // Switching to Nathaly closes crop editor and clears pending delete confirmation
+    await user.click(nathalyTab);
+    expect(nathalyTab).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tabpanel')).toHaveAttribute(
+      'aria-labelledby',
+      'tab-avatar-nathaly',
+    );
+    expect(
+      screen.queryByRole('heading', { name: /ajustar recorte 1:1/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('group', {
+        name: /confirmar exclusão da moldura minha moldura/i,
+      }),
+    ).not.toBeInTheDocument();
+  });
 });

@@ -5,11 +5,61 @@ export interface CropSquareOptions {
   offsetY?: number;
 }
 
+export interface SquareCropRect {
+  sx: number;
+  sy: number;
+  side: number;
+}
+
 function clamp(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) {
     return min;
   }
   return Math.min(max, Math.max(min, value));
+}
+
+/**
+ * Computes a clamped 1:1 square source crop rectangle inside an image of size
+ * `naturalWidth × naturalHeight` for a given `zoom` (1..3) and pan offsets (-1..1).
+ * Shared by both the HTML Canvas cropper and the live AvatarStudio preview.
+ */
+export function computeSquareCropRect(
+  naturalWidth: number,
+  naturalHeight: number,
+  zoom: number = 1,
+  offsetX: number = 0,
+  offsetY: number = 0,
+): SquareCropRect {
+  if (
+    !Number.isFinite(naturalWidth) ||
+    !Number.isFinite(naturalHeight) ||
+    naturalWidth <= 0 ||
+    naturalHeight <= 0
+  ) {
+    return { sx: 0, sy: 0, side: 0 };
+  }
+
+  const safeZoom = clamp(zoom, 1, 3);
+  const safeOffsetX = clamp(offsetX, -1, 1);
+  const safeOffsetY = clamp(offsetY, -1, 1);
+
+  const baseSide = Math.min(naturalWidth, naturalHeight);
+  const side = baseSide / safeZoom;
+  const maxOffsetX = Math.max(0, (naturalWidth - side) / 2);
+  const maxOffsetY = Math.max(0, (naturalHeight - side) / 2);
+
+  const sx = clamp(
+    maxOffsetX - safeOffsetX * maxOffsetX,
+    0,
+    Math.max(0, naturalWidth - side),
+  );
+  const sy = clamp(
+    maxOffsetY - safeOffsetY * maxOffsetY,
+    0,
+    Math.max(0, naturalHeight - side),
+  );
+
+  return { sx, sy, side };
 }
 
 function resolveOutputFormat(inputMime: string): { mime: string; ext: string } {
@@ -89,28 +139,19 @@ export async function cropImageToSquareBlob(
     const img = await loadImage(objectUrl);
     const naturalWidth = img.naturalWidth || img.width;
     const naturalHeight = img.naturalHeight || img.height;
-    if (naturalWidth <= 0 || naturalHeight <= 0) {
+    const rect = computeSquareCropRect(
+      naturalWidth,
+      naturalHeight,
+      zoom,
+      offsetX,
+      offsetY,
+    );
+    if (rect.side <= 0) {
       return file;
     }
 
-    const baseSide = Math.min(naturalWidth, naturalHeight);
-    const cropSide = baseSide / zoom;
-    const maxOffsetX = (naturalWidth - cropSide) / 2;
-    const maxOffsetY = (naturalHeight - cropSide) / 2;
-
-    const sx = clamp(
-      maxOffsetX - offsetX * maxOffsetX,
-      0,
-      Math.max(0, naturalWidth - cropSide),
-    );
-    const sy = clamp(
-      maxOffsetY - offsetY * maxOffsetY,
-      0,
-      Math.max(0, naturalHeight - cropSide),
-    );
-
     ctx.clearRect(0, 0, size, size);
-    ctx.drawImage(img, sx, sy, cropSide, cropSide, 0, 0, size, size);
+    ctx.drawImage(img, rect.sx, rect.sy, rect.side, rect.side, 0, 0, size, size);
 
     const { mime, ext } = resolveOutputFormat(file.type);
     const blob = await canvasToBlob(canvas, mime, 0.9);

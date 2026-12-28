@@ -29,7 +29,10 @@ import { Link } from 'react-router-dom';
 import { FramedAvatar } from '../components/FramedAvatar';
 import { useAuth } from '../context/AuthContext';
 import { ApiError, apiFetch, apiUploadImage } from '../lib/api';
-import { cropImageToSquareBlob } from '../lib/media';
+import {
+  computeSquareCropRect,
+  cropImageToSquareBlob,
+} from '../lib/media';
 
 interface FrameDraftState {
   name: string;
@@ -85,6 +88,10 @@ export function AvatarStudioPage() {
   // 1:1 Crop state
   const [cropFile, setCropFile] = useState<File | null>(null);
   const [cropPreviewUrl, setCropPreviewUrl] = useState<string | null>(null);
+  const [cropImageSize, setCropImageSize] = useState<{
+    width: number;
+    height: number;
+  } | null>(null);
   const [cropZoom, setCropZoom] = useState(1);
   const [cropOffsetX, setCropOffsetX] = useState(0);
   const [cropOffsetY, setCropOffsetY] = useState(0);
@@ -176,6 +183,20 @@ export function AvatarStudioPage() {
     [draft],
   );
 
+  function cancelCrop() {
+    setCropFile(null);
+    setCropImageSize(null);
+    setCropZoom(1);
+    setCropOffsetX(0);
+    setCropOffsetY(0);
+  }
+
+  function selectPartner(username: CoupleUsername) {
+    setSelectedUsername(username);
+    setConfirmingDeleteFrameId(null);
+    cancelCrop();
+  }
+
   function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
     if (profiles.length < 2) {
       return;
@@ -200,7 +221,7 @@ export function AvatarStudioPage() {
       event.preventDefault();
       const target = profiles[nextIndex];
       if (target) {
-        setSelectedUsername(target.username);
+        selectPartner(target.username);
         tabRefs.current[target.username]?.focus();
       }
     }
@@ -213,17 +234,11 @@ export function AvatarStudioPage() {
       return;
     }
     setActionError(null);
+    setCropImageSize(null);
     setCropZoom(1);
     setCropOffsetX(0);
     setCropOffsetY(0);
     setCropFile(file);
-  }
-
-  function cancelCrop() {
-    setCropFile(null);
-    setCropZoom(1);
-    setCropOffsetX(0);
-    setCropOffsetY(0);
   }
 
   async function handleSaveCroppedAvatar() {
@@ -590,11 +605,9 @@ export function AvatarStudioPage() {
                   type="button"
                   role="tab"
                   aria-selected={selected}
+                  aria-controls="panel-avatar-editor"
                   tabIndex={selected ? 0 : -1}
-                  onClick={() => {
-                    setSelectedUsername(profile.username);
-                    setConfirmingDeleteFrameId(null);
-                  }}
+                  onClick={() => selectPartner(profile.username)}
                   onKeyDown={handleTabKeyDown}
                   className={[
                     'min-h-[44px] rounded-[10px] px-4 text-[14px] font-medium transition-colors',
@@ -627,8 +640,11 @@ export function AvatarStudioPage() {
           {/* Active profile preview + 1:1 photo upload/crop */}
           {activeProfile ? (
             <section
-              aria-label={`Perfil de ${activeProfile.displayName}`}
-              className="nos-card flex flex-col gap-5 p-5"
+              id="panel-avatar-editor"
+              role="tabpanel"
+              aria-labelledby={`tab-avatar-${activeProfile.username}`}
+              tabIndex={0}
+              className="nos-card flex flex-col gap-5 p-5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--nos-pink-text)]"
             >
               <div className="flex flex-col items-center gap-5 sm:flex-row sm:items-center">
                 <FramedAvatar
@@ -703,14 +719,50 @@ export function AvatarStudioPage() {
                   <div className="flex flex-col items-center gap-5 sm:flex-row">
                     <div className="relative h-44 w-44 shrink-0 overflow-hidden rounded-full border-2 border-[var(--nos-pink)] bg-[var(--nos-elevated)]">
                       {cropPreviewUrl ? (
-                        <img
-                          src={cropPreviewUrl}
-                          alt="Prévia do recorte 1:1"
-                          style={{
-                            transform: `translate(${cropOffsetX * 35}%, ${cropOffsetY * 35}%) scale(${cropZoom})`,
-                          }}
-                          className="h-full w-full object-cover select-none"
-                        />
+                        (() => {
+                          const rect = cropImageSize
+                            ? computeSquareCropRect(
+                                cropImageSize.width,
+                                cropImageSize.height,
+                                cropZoom,
+                                cropOffsetX,
+                                cropOffsetY,
+                              )
+                            : null;
+                          const previewStyle =
+                            rect && rect.side > 0 && cropImageSize
+                              ? {
+                                  position: 'absolute' as const,
+                                  maxWidth: 'none',
+                                  maxHeight: 'none',
+                                  width: `${(cropImageSize.width / rect.side) * 100}%`,
+                                  height: `${(cropImageSize.height / rect.side) * 100}%`,
+                                  left: `${-(rect.sx / rect.side) * 100}%`,
+                                  top: `${-(rect.sy / rect.side) * 100}%`,
+                                }
+                              : undefined;
+                          return (
+                            <img
+                              src={cropPreviewUrl}
+                              alt="Prévia do recorte 1:1"
+                              style={previewStyle}
+                              onLoad={(e) => {
+                                const img = e.currentTarget;
+                                if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                                  setCropImageSize({
+                                    width: img.naturalWidth,
+                                    height: img.naturalHeight,
+                                  });
+                                }
+                              }}
+                              className={
+                                previewStyle
+                                  ? 'select-none'
+                                  : 'h-full w-full object-cover select-none'
+                              }
+                            />
+                          );
+                        })()
                       ) : (
                         <div className="flex h-full w-full items-center justify-center px-3 text-center text-[12px] text-[var(--nos-ink-secondary)]">
                           {cropFile.name}
