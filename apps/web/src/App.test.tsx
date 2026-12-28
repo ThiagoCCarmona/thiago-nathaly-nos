@@ -139,6 +139,12 @@ describe('App routing and auth guard', () => {
             headers: { 'Content-Type': 'application/json' },
           });
         }
+        if (url === '/api/avatars/profiles') {
+          return new Response(JSON.stringify({ profiles: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
         return new Response(null, { status: 404 });
       });
 
@@ -182,6 +188,12 @@ describe('App routing and auth guard', () => {
           },
         );
       }
+      if (url === '/api/avatars/profiles') {
+        return new Response(JSON.stringify({ profiles: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
       return new Response(null, { status: 404 });
     });
 
@@ -218,6 +230,12 @@ describe('App routing and auth guard', () => {
       if (url === '/api/auth/logout') {
         return new Response(JSON.stringify({ error: 'Não autenticado' }), {
           status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url === '/api/avatars/profiles') {
+        return new Response(JSON.stringify({ profiles: [] }), {
+          status: 200,
           headers: { 'Content-Type': 'application/json' },
         });
       }

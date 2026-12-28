@@ -1,61 +1,47 @@
+import type { PartnerAvatarProfile } from '@nos/shared';
 import {
   AlertCircle,
-  Bell,
   CalendarDays,
   ChevronRight,
   Gift,
-  Heart,
-  Image,
+  Globe,
   LogOut,
   MapPin,
   MessageCircle,
   Scale,
   Shuffle,
+  Sparkles,
   Target,
-  UserCheck,
   type LucideIcon,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { FramedAvatar } from '../components/FramedAvatar';
 import { useAuth } from '../context/AuthContext';
-import { ApiError } from '../lib/api';
+import { ApiError, apiFetch } from '../lib/api';
 
-interface QuickLinkRow {
-  label: string;
+interface HubActionLink {
+  title: string;
   description: string;
   to: string;
   icon: LucideIcon;
   tone: 'pink' | 'blue' | 'green';
 }
 
-const HOME_LINKS: readonly QuickLinkRow[] = [
+const HUB_SETTINGS_LINKS: readonly HubActionLink[] = [
   {
-    label: 'Nós',
-    description: 'Feed privado, linha do tempo e avatares com moldura',
-    to: '/app/nos',
-    icon: Heart,
+    title: 'Avatares & Molduras',
+    description: 'Foto 1:1 com recorte, presets Neon Suave e molduras customizadas.',
+    to: '/app/hub/avatares',
+    icon: Sparkles,
     tone: 'pink',
   },
   {
-    label: 'Chat',
-    description: 'Conversa direta 1:1 e galeria de mídia',
-    to: '/app/chat',
-    icon: MessageCircle,
-    tone: 'pink',
-  },
-  {
-    label: 'Mapa',
-    description: 'Presença ao vivo via OwnTracks e lugares salvos',
-    to: '/app/mapa',
-    icon: MapPin,
+    title: 'Capa e Vitrine Pública',
+    description: 'Foto de capa dedicada, subtítulo e região da página aberta.',
+    to: '/app/hub/vitrine',
+    icon: Globe,
     tone: 'blue',
-  },
-  {
-    label: 'Hub',
-    description: 'Agenda, ideias, metas, desejos e SAC do Casal',
-    to: '/app/hub',
-    icon: Target,
-    tone: 'green',
   },
 ];
 
@@ -100,104 +86,6 @@ function toneClasses(tone: 'pink' | 'blue' | 'green'): string {
     return 'bg-[var(--nos-green-soft)] text-[var(--nos-green-text)]';
   }
   return 'bg-[var(--nos-pink-soft)] text-[var(--nos-pink-text)]';
-}
-
-export function HomePage() {
-  const { user } = useAuth();
-
-  return (
-    <div className="flex flex-col gap-6">
-      <header className="flex flex-col gap-1.5">
-        <p className="m-0 text-[12px] font-medium tracking-[0.04em] text-[var(--nos-pink-text)] uppercase">
-          Espaço privado
-        </p>
-        <h1 className="font-display m-0 text-[28px] font-semibold leading-[1.15] tracking-[-0.02em] text-[var(--nos-ink-primary)]">
-          Olá, {user?.displayName ?? 'você'}
-        </h1>
-        <p className="m-0 text-[14px] leading-[1.5] text-[var(--nos-ink-secondary)]">
-          Base do app pronta e autenticada. Os módulos diários entram nas
-          próximas fases.
-        </p>
-      </header>
-
-      <section className="nos-card flex items-start gap-4 p-5">
-        <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px] bg-[var(--nos-pink-soft)] text-[var(--nos-pink-text)]">
-          <Bell size={20} strokeWidth={1.75} aria-hidden="true" />
-        </span>
-        <div className="min-w-0">
-          <h2 className="font-display m-0 text-[16px] font-semibold text-[var(--nos-ink-primary)]">
-            Notificações e atalhos rápidos
-          </h2>
-          <p className="m-0 mt-1 text-[14px] leading-[1.45] text-[var(--nos-ink-secondary)]">
-            O envio direto via Web Push (iPhone e Android) e os contadores do
-            casal serão ativados na próxima etapa.
-          </p>
-        </div>
-      </section>
-
-      <section aria-label="Atalhos do app" className="nos-card overflow-hidden">
-        <ul className="m-0 list-none divide-y divide-[var(--nos-border-subtle)] p-0">
-          {HOME_LINKS.map(({ label, description, to, icon: Icon, tone }) => (
-            <li key={to}>
-              <Link
-                to={to}
-                className="flex min-h-[64px] items-center gap-3.5 px-4 py-3.5 transition-colors hover:bg-[var(--nos-elevated)]"
-              >
-                <span
-                  className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px] ${toneClasses(tone)}`}
-                >
-                  <Icon size={20} strokeWidth={1.75} aria-hidden="true" />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="m-0 text-[15px] font-medium leading-tight text-[var(--nos-ink-primary)]">
-                    {label}
-                  </p>
-                  <p className="m-0 mt-1 truncate text-[13px] leading-tight text-[var(--nos-ink-secondary)]">
-                    {description}
-                  </p>
-                </div>
-                <ChevronRight
-                  size={18}
-                  strokeWidth={1.75}
-                  aria-hidden="true"
-                  className="shrink-0 text-[var(--nos-ink-secondary)]"
-                />
-              </Link>
-            </li>
-          ))}
-        </ul>
-      </section>
-    </div>
-  );
-}
-
-export function NosPage() {
-  return (
-    <div className="flex flex-col gap-6">
-      <header className="flex flex-col gap-1.5">
-        <h1 className="font-display m-0 text-[28px] font-semibold leading-[1.15] tracking-[-0.02em] text-[var(--nos-ink-primary)]">
-          Nós
-        </h1>
-        <p className="m-0 text-[14px] leading-[1.5] text-[var(--nos-ink-secondary)]">
-          Feed privado, linha do tempo do casal e estúdio de molduras.
-        </p>
-      </header>
-
-      <section className="nos-card flex flex-col items-start gap-3 p-6">
-        <span className="inline-flex h-10 w-10 items-center justify-center rounded-[12px] bg-[var(--nos-pink-soft)] text-[var(--nos-pink-text)]">
-          <Image size={20} strokeWidth={1.75} aria-hidden="true" />
-        </span>
-        <h2 className="font-display m-0 text-[18px] font-semibold text-[var(--nos-ink-primary)]">
-          Mural em preparação
-        </h2>
-        <p className="m-0 text-[14px] leading-[1.5] text-[var(--nos-ink-secondary)]">
-          Aqui você poderá publicar fotos com remoção automática de metadados
-          EXIF/GPS, escolher o que vai para a vitrine pública e personalizar seu
-          avatar.
-        </p>
-      </section>
-    </div>
-  );
 }
 
 export function ChatPage() {
@@ -269,6 +157,34 @@ export function HubPage() {
   const navigate = useNavigate();
   const [signingOut, setSigningOut] = useState(false);
   const [logoutError, setLogoutError] = useState<string | null>(null);
+  const [profile, setProfile] = useState<PartnerAvatarProfile | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    async function loadProfile() {
+      if (!user) {
+        return;
+      }
+      try {
+        const res = await apiFetch<{ profiles: PartnerAvatarProfile[] }>(
+          '/api/avatars/profiles',
+        );
+        if (!active) {
+          return;
+        }
+        const mine = res.profiles.find((p) => p.username === user.username) ?? null;
+        setProfile(mine);
+      } catch {
+        if (active) {
+          setProfile(null);
+        }
+      }
+    }
+    void loadProfile();
+    return () => {
+      active = false;
+    };
+  }, [user]);
 
   async function handleLogout() {
     setLogoutError(null);
@@ -294,7 +210,7 @@ export function HubPage() {
           Hub
         </h1>
         <p className="m-0 text-[14px] leading-[1.5] text-[var(--nos-ink-secondary)]">
-          Módulos do casal e gerenciamento da sessão atual.
+          Personalização, vitrine pública, módulos do casal e sessão atual.
         </p>
       </header>
 
@@ -304,9 +220,12 @@ export function HubPage() {
       >
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3.5">
-            <span className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--nos-green-soft)] text-[var(--nos-green-text)]">
-              <UserCheck size={20} strokeWidth={1.75} aria-hidden="true" />
-            </span>
+            <FramedAvatar
+              displayName={user?.displayName ?? 'Nós'}
+              avatarUrl={profile?.avatarUrl ?? null}
+              frame={profile?.activeFrame ?? null}
+              size={48}
+            />
             <div>
               <p className="m-0 text-[16px] font-semibold leading-tight text-[var(--nos-ink-primary)]">
                 {user?.displayName}
@@ -343,6 +262,42 @@ export function HubPage() {
             <span>{logoutError}</span>
           </div>
         ) : null}
+      </section>
+
+      <section
+        aria-label="Personalização e vitrine"
+        className="nos-card overflow-hidden"
+      >
+        <ul className="m-0 list-none divide-y divide-[var(--nos-border-subtle)] p-0">
+          {HUB_SETTINGS_LINKS.map(({ title, description, to, icon: Icon, tone }) => (
+            <li key={to}>
+              <Link
+                to={to}
+                className="flex min-h-[68px] items-center gap-3.5 px-4 py-4 transition-colors hover:bg-[var(--nos-elevated)]"
+              >
+                <span
+                  className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px] ${toneClasses(tone)}`}
+                >
+                  <Icon size={20} strokeWidth={1.75} aria-hidden="true" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="m-0 text-[15px] font-semibold leading-tight text-[var(--nos-ink-primary)]">
+                    {title}
+                  </p>
+                  <p className="m-0 mt-1 text-[13px] leading-[1.4] text-[var(--nos-ink-secondary)]">
+                    {description}
+                  </p>
+                </div>
+                <ChevronRight
+                  size={18}
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                  className="shrink-0 text-[var(--nos-ink-secondary)]"
+                />
+              </Link>
+            </li>
+          ))}
+        </ul>
       </section>
 
       <section aria-label="Módulos planejados" className="nos-card overflow-hidden">
