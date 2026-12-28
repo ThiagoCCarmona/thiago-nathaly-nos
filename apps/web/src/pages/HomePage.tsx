@@ -76,7 +76,10 @@ export function HomePage() {
   const [posts, setPosts] = useState<PostDto[]>([]);
   const [profiles, setProfiles] = useState<PartnerAvatarProfile[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [counterError, setCounterError] = useState<string | null>(null);
+  const [composerError, setComposerError] = useState<string | null>(null);
+  const [feedError, setFeedError] = useState<string | null>(null);
 
   const [filter, setFilter] = useState<VisibilityFilter>('all');
   const [busyCounterId, setBusyCounterId] = useState<string | null>(null);
@@ -110,7 +113,7 @@ export function HomePage() {
   } | null>(null);
 
   const loadData = useCallback(async () => {
-    setError(null);
+    setLoadError(null);
     setLoading(true);
     try {
       const [countersRes, postsRes, profilesRes] = await Promise.all([
@@ -123,9 +126,9 @@ export function HomePage() {
       setProfiles(profilesRes.profiles);
     } catch (err) {
       if (err instanceof ApiError) {
-        setError(err.message);
+        setLoadError(err.message);
       } else {
-        setError('Não foi possível carregar seu espaço agora.');
+        setLoadError('Não foi possível carregar seu espaço agora.');
       }
     } finally {
       setLoading(false);
@@ -159,7 +162,7 @@ export function HomePage() {
   }, [filter, posts]);
 
   function openCreateCounter() {
-    setError(null);
+    setCounterError(null);
     setEditingCounterId(null);
     setConfirmingDeleteCounter(false);
     setCounterForm({
@@ -173,7 +176,7 @@ export function HomePage() {
   }
 
   function openEditCounter(counter: CounterDto) {
-    setError(null);
+    setCounterError(null);
     setEditingCounterId(counter.id);
     setConfirmingDeleteCounter(false);
     setCounterForm({
@@ -187,6 +190,7 @@ export function HomePage() {
   }
 
   function closeCounterForm() {
+    setCounterError(null);
     setCounterFormOpen(false);
     setEditingCounterId(null);
     setConfirmingDeleteCounter(false);
@@ -196,11 +200,11 @@ export function HomePage() {
     event.preventDefault();
     const title = counterForm.title.trim();
     if (!title) {
-      setError('Informe um título para o contador.');
+      setCounterError('Informe um título para o contador.');
       return;
     }
 
-    setError(null);
+    setCounterError(null);
     setSavingCounter(true);
     try {
       if (editingCounterId) {
@@ -236,7 +240,7 @@ export function HomePage() {
       }
       closeCounterForm();
     } catch (err) {
-      setError(
+      setCounterError(
         err instanceof ApiError
           ? err.message
           : 'Não foi possível salvar o contador.',
@@ -250,7 +254,7 @@ export function HomePage() {
     if (!editingCounterId) {
       return;
     }
-    setError(null);
+    setCounterError(null);
     setSavingCounter(true);
     try {
       await apiFetch<{ ok: boolean }>(`/api/counters/${editingCounterId}`, {
@@ -259,7 +263,7 @@ export function HomePage() {
       setCounters((prev) => prev.filter((c) => c.id !== editingCounterId));
       closeCounterForm();
     } catch (err) {
-      setError(
+      setCounterError(
         err instanceof ApiError
           ? err.message
           : 'Não foi possível excluir o contador.',
@@ -270,7 +274,7 @@ export function HomePage() {
   }
 
   async function handleResetCounter(counter: CounterDto) {
-    setError(null);
+    setCounterError(null);
     setBusyCounterId(counter.id);
     try {
       const updated = await apiFetch<CounterDto>(
@@ -281,7 +285,7 @@ export function HomePage() {
         prev.map((c) => (c.id === updated.id ? updated : c)),
       );
     } catch (err) {
-      setError(
+      setCounterError(
         err instanceof ApiError
           ? err.message
           : 'Não foi possível zerar o contador.',
@@ -301,24 +305,57 @@ export function HomePage() {
 
     const remaining = MAX_POST_PHOTOS - composerMedia.length;
     if (remaining <= 0) {
-      setError(`Limite máximo de ${MAX_POST_PHOTOS} fotos por post.`);
+      setComposerError(`Limite máximo de ${MAX_POST_PHOTOS} fotos por post.`);
       return;
     }
 
     const toUpload = files.slice(0, remaining);
-    setError(null);
+    setComposerError(null);
     setUploadingMedia(true);
     try {
-      const uploaded = await Promise.all(
+      const results = await Promise.allSettled(
         toUpload.map((file) => apiUploadImage(file, 'post')),
       );
-      setComposerMedia((prev) => [...prev, ...uploaded]);
-    } catch (err) {
-      setError(
-        err instanceof ApiError
-          ? err.message
-          : 'Falha ao enviar uma ou mais fotos.',
-      );
+      const succeeded: MediaUploadResponse[] = [];
+      let failedCount = 0;
+      let firstError: unknown = null;
+
+      for (const result of results) {
+        if (result.status === 'fulfilled') {
+          succeeded.push(result.value);
+        } else {
+          failedCount += 1;
+          if (firstError === null) {
+            firstError = result.reason;
+          }
+        }
+      }
+
+      if (succeeded.length > 0) {
+        setComposerMedia((prev) => [...prev, ...succeeded]);
+      }
+
+      if (failedCount > 0) {
+        if (succeeded.length > 0) {
+          setComposerError(
+            `${
+              failedCount === 1
+                ? '1 foto falhou'
+                : `${failedCount} fotos falharam`
+            } ao enviar (${succeeded.length} ${
+              succeeded.length === 1 ? 'adicionada' : 'adicionadas'
+            }).`,
+          );
+        } else if (failedCount === 1 && firstError instanceof ApiError) {
+          setComposerError(firstError.message);
+        } else {
+          setComposerError(
+            failedCount === 1
+              ? 'Falha ao enviar a foto.'
+              : `${failedCount} fotos falharam ao enviar.`,
+          );
+        }
+      }
     } finally {
       setUploadingMedia(false);
     }
@@ -329,11 +366,11 @@ export function HomePage() {
     const content = composerText.trim();
     const mediaIds = composerMedia.map((m) => m.id);
     if (!content && mediaIds.length === 0) {
-      setError('Escreva um texto ou adicione pelo menos uma foto.');
+      setComposerError('Escreva um texto ou adicione pelo menos uma foto.');
       return;
     }
 
-    setError(null);
+    setComposerError(null);
     setSubmittingPost(true);
     try {
       const created = await apiFetch<PostDto>('/api/posts', {
@@ -355,7 +392,7 @@ export function HomePage() {
         setFilter('all');
       }
     } catch (err) {
-      setError(
+      setComposerError(
         err instanceof ApiError
           ? err.message
           : 'Não foi possível publicar o post agora.',
@@ -366,7 +403,7 @@ export function HomePage() {
   }
 
   async function handleTogglePostVisibility(post: PostDto) {
-    setError(null);
+    setFeedError(null);
     setBusyPostId(post.id);
     try {
       const updated = await apiFetch<PostDto>(`/api/posts/${post.id}`, {
@@ -375,7 +412,7 @@ export function HomePage() {
       });
       setPosts((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
     } catch (err) {
-      setError(
+      setFeedError(
         err instanceof ApiError
           ? err.message
           : 'Não foi possível alterar a visibilidade do post.',
@@ -386,7 +423,7 @@ export function HomePage() {
   }
 
   async function handleDeletePost(post: PostDto) {
-    setError(null);
+    setFeedError(null);
     setBusyPostId(post.id);
     try {
       await apiFetch<{ ok: boolean }>(`/api/posts/${post.id}`, {
@@ -394,7 +431,7 @@ export function HomePage() {
       });
       setPosts((prev) => prev.filter((p) => p.id !== post.id));
     } catch (err) {
-      setError(
+      setFeedError(
         err instanceof ApiError
           ? err.message
           : 'Não foi possível excluir o post.',
@@ -413,7 +450,7 @@ export function HomePage() {
       return;
     }
 
-    setError(null);
+    setFeedError(null);
     const optimisticLiked = !previousPost.likedByMe;
     const optimisticCount = Math.max(
       0,
@@ -445,7 +482,7 @@ export function HomePage() {
       setPosts((prev) =>
         prev.map((p) => (p.id === postId ? previousPost : p)),
       );
-      setError(
+      setFeedError(
         err instanceof ApiError
           ? err.message
           : 'Não foi possível atualizar a curtida.',
@@ -511,18 +548,27 @@ export function HomePage() {
         ))}
       </nav>
 
-      {error ? (
+      {loadError ? (
         <div
           role="alert"
-          className="flex items-start gap-2.5 rounded-[14px] border border-[rgba(250,250,252,0.28)] bg-[var(--nos-elevated)] px-4 py-3 text-[14px] leading-[1.45] text-[var(--nos-ink-primary)]"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-[rgba(250,250,252,0.28)] bg-[var(--nos-elevated)] px-4 py-3 text-[14px] leading-[1.45] text-[var(--nos-ink-primary)]"
         >
-          <AlertCircle
-            size={18}
-            strokeWidth={1.75}
-            aria-hidden="true"
-            className="mt-0.5 shrink-0 text-[var(--nos-ink-primary)]"
-          />
-          <span>{error}</span>
+          <span className="flex items-center gap-2.5">
+            <AlertCircle
+              size={18}
+              strokeWidth={1.75}
+              aria-hidden="true"
+              className="shrink-0 text-[var(--nos-ink-primary)]"
+            />
+            <span>{loadError}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => void loadData()}
+            className="nos-btn-secondary px-3 text-[13px]"
+          >
+            Tentar novamente
+          </button>
         </div>
       ) : null}
 
@@ -682,6 +728,21 @@ export function HomePage() {
               </button>
             </div>
 
+            {counterError ? (
+              <div
+                role="alert"
+                className="flex items-start gap-2.5 rounded-[12px] border border-[rgba(250,250,252,0.28)] bg-[var(--nos-elevated)] px-3.5 py-2.5 text-[13px] leading-[1.45] text-[var(--nos-ink-primary)]"
+              >
+                <AlertCircle
+                  size={16}
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                  className="mt-0.5 shrink-0 text-[var(--nos-ink-primary)]"
+                />
+                <span>{counterError}</span>
+              </div>
+            ) : null}
+
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--nos-border-subtle)] pt-3">
               {editingCounterId ? (
                 confirmingDeleteCounter ? (
@@ -742,11 +803,26 @@ export function HomePage() {
           </form>
         ) : null}
 
+        {!counterFormOpen && counterError ? (
+          <div
+            role="alert"
+            className="flex items-start gap-2.5 rounded-[12px] border border-[rgba(250,250,252,0.28)] bg-[var(--nos-elevated)] px-3.5 py-2.5 text-[13px] leading-[1.45] text-[var(--nos-ink-primary)]"
+          >
+            <AlertCircle
+              size={16}
+              strokeWidth={1.75}
+              aria-hidden="true"
+              className="mt-0.5 shrink-0 text-[var(--nos-ink-primary)]"
+            />
+            <span>{counterError}</span>
+          </div>
+        ) : null}
+
         {loading ? (
           <div className="nos-card p-5 text-[14px] text-[var(--nos-ink-secondary)]">
             Carregando contadores...
           </div>
-        ) : (
+        ) : loadError && counters.length === 0 ? null : (
           <CounterStrip
             counters={counters}
             onReset={(c) => void handleResetCounter(c)}
@@ -806,6 +882,21 @@ export function HomePage() {
                   </button>
                 </div>
               ))}
+            </div>
+          ) : null}
+
+          {composerError ? (
+            <div
+              role="alert"
+              className="flex items-start gap-2.5 rounded-[12px] border border-[rgba(250,250,252,0.28)] bg-[var(--nos-elevated)] px-3.5 py-2.5 text-[13px] leading-[1.45] text-[var(--nos-ink-primary)]"
+            >
+              <AlertCircle
+                size={16}
+                strokeWidth={1.75}
+                aria-hidden="true"
+                className="mt-0.5 shrink-0 text-[var(--nos-ink-primary)]"
+              />
+              <span>{composerError}</span>
             </div>
           ) : null}
 
@@ -898,11 +989,26 @@ export function HomePage() {
           </div>
         </div>
 
+        {feedError ? (
+          <div
+            role="alert"
+            className="flex items-start gap-2.5 rounded-[12px] border border-[rgba(250,250,252,0.28)] bg-[var(--nos-elevated)] px-3.5 py-2.5 text-[13px] leading-[1.45] text-[var(--nos-ink-primary)]"
+          >
+            <AlertCircle
+              size={16}
+              strokeWidth={1.75}
+              aria-hidden="true"
+              className="mt-0.5 shrink-0 text-[var(--nos-ink-primary)]"
+            />
+            <span>{feedError}</span>
+          </div>
+        ) : null}
+
         {loading ? (
           <div className="nos-card p-6 text-[14px] text-[var(--nos-ink-secondary)]">
             Carregando feed...
           </div>
-        ) : filteredPosts.length > 0 ? (
+        ) : loadError && posts.length === 0 ? null : filteredPosts.length > 0 ? (
           filteredPosts.map((post) => (
             <PostCard
               key={post.id}

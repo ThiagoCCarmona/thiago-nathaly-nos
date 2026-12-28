@@ -289,4 +289,168 @@ describe('HomePage', () => {
       }),
     );
   });
+
+  it('suppresses empty-state copy on failed initial load and offers retry', async () => {
+    let attempts = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/auth/me') {
+        return new Response(JSON.stringify({ user: thiagoUser }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url === '/api/counters') {
+        attempts += 1;
+        if (attempts === 1) {
+          return new Response(
+            JSON.stringify({ error: 'Servidor indisponível' }),
+            {
+              status: 500,
+              headers: { 'Content-Type': 'application/json' },
+            },
+          );
+        }
+        return new Response(JSON.stringify({ counters: initialCounters }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.startsWith('/api/posts')) {
+        return new Response(JSON.stringify({ posts: initialPosts }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url === '/api/avatars/profiles') {
+        return new Response(JSON.stringify({ profiles: initialProfiles }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={['/app']}>
+        <AuthProvider>
+          <HomePage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Servidor indisponível');
+    expect(alert.className).not.toMatch(/pink/i);
+    expect(
+      screen.queryByText(/crie o primeiro contador/i),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/ainda não há posts no feed/i),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Tentar novamente' }));
+    expect(await screen.findByText('Dias sem se ver')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('preserves succeeded uploads and shows inline composer error on partial multi-photo failure', async () => {
+    let uploadCalls = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+      if (url === '/api/auth/me') {
+        return new Response(JSON.stringify({ user: thiagoUser }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url === '/api/counters') {
+        return new Response(JSON.stringify({ counters: initialCounters }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.startsWith('/api/posts') && method === 'GET') {
+        return new Response(JSON.stringify({ posts: initialPosts }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url === '/api/avatars/profiles') {
+        return new Response(JSON.stringify({ profiles: initialProfiles }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url === '/api/media/upload' && method === 'POST') {
+        uploadCalls += 1;
+        if (uploadCalls === 1) {
+          return new Response(
+            JSON.stringify({
+              id: 'm-ok',
+              url: '/api/media/m-ok',
+              mimeType: 'image/jpeg',
+              width: 800,
+              height: 600,
+              sizeBytes: 12345,
+            }),
+            { status: 201, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(JSON.stringify({ error: 'Formato inválido' }), {
+          status: 400,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={['/app']}>
+        <AuthProvider>
+          <HomePage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    const fileInput = await screen.findByLabelText(
+      /selecionar fotos para o post/i,
+    );
+    const okFile = new File(['ok'], 'ok.jpg', { type: 'image/jpeg' });
+    const badFile = new File(['bad'], 'bad.jpg', { type: 'image/jpeg' });
+
+    await user.upload(fileInput, [okFile, badFile]);
+
+    const composerSection = screen.getByRole('region', { name: 'Novo post' });
+    const previewImg = await within(composerSection).findByRole('img', {
+      name: 'Prévia da foto',
+    });
+    expect(previewImg).toHaveAttribute('src', '/api/media/m-ok');
+
+    const inlineAlert = within(composerSection).getByRole('alert');
+    expect(inlineAlert).toHaveTextContent('1 foto falhou ao enviar (1 adicionada).');
+    expect(inlineAlert.className).not.toMatch(/pink/i);
+  });
+
+  it('shows inline validation error inside the counter form when title is empty', async () => {
+    renderHomePage();
+    const user = userEvent.setup();
+
+    await screen.findByText('Dias sem se ver');
+    await user.click(screen.getByRole('button', { name: /novo contador/i }));
+
+    const countersSection = screen.getByRole('region', {
+      name: 'Contadores do casal',
+    });
+    await user.click(
+      within(countersSection).getByRole('button', { name: 'Criar contador' }),
+    );
+
+    const inlineAlert = within(countersSection).getByRole('alert');
+    expect(inlineAlert).toHaveTextContent('Informe um título para o contador.');
+    expect(inlineAlert.className).not.toMatch(/pink/i);
+  });
 });

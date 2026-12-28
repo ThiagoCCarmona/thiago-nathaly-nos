@@ -180,10 +180,6 @@ export function PublicHomePage() {
   const subtitle =
     showcase?.publicSubtitle?.trim() ||
     'Nossa história, em capítulos calmos. Aqui ficam apenas os momentos públicos que escolhemos compartilhar.';
-  const activeTabId =
-    activeTab === 'posts' ? 'tab-public-posts' : 'tab-public-timeline';
-  const activePanelId =
-    activeTab === 'posts' ? 'panel-public-posts' : 'panel-public-timeline';
 
   return (
     <div className="min-h-[100dvh] bg-[var(--nos-canvas)] text-[var(--nos-ink-primary)]">
@@ -387,43 +383,67 @@ export function PublicHomePage() {
           ) : null}
 
           <div
-            id={activePanelId}
+            id="panel-public-posts"
             role="tabpanel"
-            aria-labelledby={activeTabId}
+            aria-labelledby="tab-public-posts"
             tabIndex={0}
-            className="flex flex-col gap-4 focus-visible:outline-none"
+            hidden={activeTab !== 'posts'}
+            className={
+              activeTab === 'posts'
+                ? 'flex flex-col gap-4 focus-visible:outline-none'
+                : 'hidden'
+            }
           >
             {loading ? (
               <div className="nos-card flex flex-col gap-3 p-6 text-[14px] text-[var(--nos-ink-secondary)]">
                 Carregando registros públicos...
               </div>
-            ) : activeTab === 'posts' ? (
-              showcase && showcase.posts.length > 0 ? (
-                showcase.posts.map((post) => (
-                  <PostCard
-                    key={post.id}
-                    variant="public"
-                    post={post}
-                    onToggleLike={(id) => void handleToggleLike(id)}
-                    likePending={Boolean(pendingLikes[post.id])}
-                    onOpenPhoto={(photos, index) => setLightbox({ photos, index })}
-                  />
-                ))
-              ) : (
-                <div className="nos-card flex flex-col items-start gap-3 p-6">
-                  <span className="inline-flex h-10 w-10 items-center justify-center rounded-[12px] bg-[var(--nos-pink-soft)] text-[var(--nos-pink-text)]">
-                    <Camera size={20} strokeWidth={1.75} aria-hidden="true" />
-                  </span>
-                  <h2 className="font-display m-0 text-[18px] font-semibold tracking-[-0.01em] text-[var(--nos-ink-primary)]">
-                    Nenhum post público ainda
-                  </h2>
-                  <p className="m-0 text-[14px] leading-[1.5] text-[var(--nos-ink-secondary)]">
-                    Quando publicarmos o primeiro registro aberto, ele aparecerá
-                    aqui com curtidas livres sem precisar de conta.
-                  </p>
-                </div>
-              )
-            ) : showcase && showcase.timeline.length > 0 ? (
+            ) : error && !showcase ? null : showcase &&
+              showcase.posts.length > 0 ? (
+              showcase.posts.map((post) => (
+                <PostCard
+                  key={post.id}
+                  variant="public"
+                  post={post}
+                  onToggleLike={(id) => void handleToggleLike(id)}
+                  likePending={Boolean(pendingLikes[post.id])}
+                  onOpenPhoto={(photos, index) => setLightbox({ photos, index })}
+                />
+              ))
+            ) : (
+              <div className="nos-card flex flex-col items-start gap-3 p-6">
+                <span className="inline-flex h-10 w-10 items-center justify-center rounded-[12px] bg-[var(--nos-pink-soft)] text-[var(--nos-pink-text)]">
+                  <Camera size={20} strokeWidth={1.75} aria-hidden="true" />
+                </span>
+                <h2 className="font-display m-0 text-[18px] font-semibold tracking-[-0.01em] text-[var(--nos-ink-primary)]">
+                  Nenhum post público ainda
+                </h2>
+                <p className="m-0 text-[14px] leading-[1.5] text-[var(--nos-ink-secondary)]">
+                  Quando publicarmos o primeiro registro aberto, ele aparecerá
+                  aqui com curtidas livres sem precisar de conta.
+                </p>
+              </div>
+            )}
+          </div>
+
+          <div
+            id="panel-public-timeline"
+            role="tabpanel"
+            aria-labelledby="tab-public-timeline"
+            tabIndex={0}
+            hidden={activeTab !== 'timeline'}
+            className={
+              activeTab === 'timeline'
+                ? 'flex flex-col gap-4 focus-visible:outline-none'
+                : 'hidden'
+            }
+          >
+            {loading ? (
+              <div className="nos-card flex flex-col gap-3 p-6 text-[14px] text-[var(--nos-ink-secondary)]">
+                Carregando linha do tempo pública...
+              </div>
+            ) : error && !showcase ? null : showcase &&
+              showcase.timeline.length > 0 ? (
               <ol className="m-0 flex list-none flex-col gap-4 p-0">
                 {showcase.timeline.map((item) => {
                   const photos: LightboxPhoto[] = item.media.map((m, idx) => ({

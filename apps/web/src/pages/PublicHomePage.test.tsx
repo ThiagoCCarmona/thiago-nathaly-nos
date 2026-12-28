@@ -192,12 +192,30 @@ describe('PublicHomePage', () => {
       'panel-public-timeline',
     );
 
+    // Both panels stay mounted simultaneously so aria-controls never dangles
+    const postsPanel = document.getElementById('panel-public-posts');
+    const timelinePanelEl = document.getElementById('panel-public-timeline');
+    expect(postsPanel).not.toBeNull();
+    expect(timelinePanelEl).not.toBeNull();
+    expect(postsPanel).not.toHaveAttribute('hidden');
+    expect(timelinePanelEl).toHaveAttribute('hidden');
+    expect(postsPanel).toHaveAttribute(
+      'aria-labelledby',
+      postsTab.getAttribute('id'),
+    );
+    expect(timelinePanelEl).toHaveAttribute(
+      'aria-labelledby',
+      timelineTab.getAttribute('id'),
+    );
+
     // Move to Linha do Tempo via ArrowRight keyboard interaction
     postsTab.focus();
     await user.keyboard('{ArrowRight}');
 
     expect(timelineTab).toHaveAttribute('aria-selected', 'true');
     expect(timelineTab).toHaveFocus();
+    expect(postsPanel).toHaveAttribute('hidden');
+    expect(timelinePanelEl).not.toHaveAttribute('hidden');
     const timelinePanel = screen.getByRole('tabpanel');
     expect(timelinePanel).toHaveAttribute(
       'aria-labelledby',
@@ -209,8 +227,65 @@ describe('PublicHomePage', () => {
     // Switch back via click
     await user.click(postsTab);
     expect(postsTab).toHaveAttribute('aria-selected', 'true');
+    expect(postsPanel).not.toHaveAttribute('hidden');
+    expect(timelinePanelEl).toHaveAttribute('hidden');
     expect(
       screen.getByText('Pôr do sol na praia de sábado.'),
     ).toBeInTheDocument();
+  });
+
+  it('suppresses empty-state copy on failed initial load and retries successfully', async () => {
+    let attempts = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/auth/me') {
+        return new Response(JSON.stringify({ error: 'Não autenticado' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url === '/api/public/showcase') {
+        attempts += 1;
+        if (attempts === 1) {
+          return new Response(
+            JSON.stringify({ error: 'Falha temporária na vitrine' }),
+            {
+              status: 500,
+              headers: { 'Content-Type': 'application/json' },
+            },
+          );
+        }
+        return new Response(JSON.stringify(showcaseFixture), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <AuthProvider>
+          <PublicHomePage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Falha temporária na vitrine');
+    expect(alert.className).not.toMatch(/pink/i);
+    expect(
+      screen.queryByText('Nenhum post público ainda'),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText('Linha do tempo em preparo'),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Tentar novamente' }));
+    expect(
+      await screen.findByText('Pôr do sol na praia de sábado.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });
