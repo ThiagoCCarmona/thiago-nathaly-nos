@@ -199,22 +199,23 @@ curl -fsS https://nos.tccodes.com.br/api/health
 ### Backup (PostgreSQL + `/app/uploads`)
 
 ```bash
-BACKUP_DIR="./backups/$(date +%Y%m%d-%H%M%S)"
-mkdir -p "$BACKUP_DIR"
+# Stored outside the repository checkout (if non-root, use a writable path such as "$HOME/nos-backups/$(date +%Y%m%d-%H%M%S)")
+BACKUP_DIR="/var/backups/nos/$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$BACKUP_DIR" && chmod 700 "$BACKUP_DIR"
 
 # Dump PostgreSQL (custom compressed format)
 docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > "${BACKUP_DIR}/nos.dump"
 
 # Archive the persistent uploads volume
 docker compose run --rm --no-deps --user 0 --entrypoint tar \
-  -v "$(pwd)/${BACKUP_DIR}:/backup" \
+  -v "${BACKUP_DIR}:/backup" \
   app czf /backup/uploads.tar.gz -C /app/uploads .
 ```
 
 ### Restore (PostgreSQL + `/app/uploads`)
 
 ```bash
-BACKUP_DIR="./backups/<TIMESTAMP>"
+BACKUP_DIR="/var/backups/nos/<TIMESTAMP>"
 
 # Stop app traffic during restore
 docker compose stop app
@@ -225,7 +226,7 @@ cat "${BACKUP_DIR}/nos.dump" | docker compose exec -T postgres \
 
 # Restore persistent uploads volume and preserve node ownership
 docker compose run --rm --no-deps --user 0 --entrypoint sh \
-  -v "$(pwd)/${BACKUP_DIR}:/backup:ro" \
+  -v "${BACKUP_DIR}:/backup:ro" \
   app -c "find /app/uploads -mindepth 1 -delete && tar xzf /backup/uploads.tar.gz -C /app/uploads && chown -R node:node /app/uploads"
 
 # Start app and verify health

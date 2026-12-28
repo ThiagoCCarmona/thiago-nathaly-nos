@@ -11,7 +11,11 @@ dev-dist
 .superpowers
 .impeccable
 uploads
+backups
+**/backups
 docs
 coverage
 *.log
+**/*.log
 *.tsbuildinfo
+**/*.tsbuildinfo
