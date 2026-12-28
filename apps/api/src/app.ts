@@ -3,13 +3,16 @@ import type { AppEnv } from './config/env.js';
 import { authPlugin } from './plugins/auth.plugin.js';
 import { authRoutes } from './routes/auth.routes.js';
 import { healthRoutes } from './routes/health.routes.js';
+import { mediaRoutes } from './routes/media.routes.js';
 import { spaRoutes } from './routes/spa.routes.js';
 import { wellKnownRoutes } from './routes/well-known.routes.js';
 import type { AuthService } from './services/auth.service.js';
+import type { MediaService } from './services/media.service.js';
 
 export interface BuildAppOptions {
   env: AppEnv;
   authService: AuthService;
+  mediaService?: MediaService;
   checkDb: () => Promise<boolean>;
   webDistDir?: string;
   rateLimit?: {
@@ -45,6 +48,11 @@ export function buildApp(opts: BuildAppOptions): FastifyInstance {
     authService: opts.authService,
     rateLimit: opts.rateLimit,
   });
+  if (opts.mediaService) {
+    app.register(mediaRoutes, {
+      mediaService: opts.mediaService,
+    });
+  }
   app.register(wellKnownRoutes, { env: opts.env });
   app.register(spaRoutes, {
     env: opts.env,
