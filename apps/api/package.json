@@ -9,7 +9,10 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "tsx src/db/migrate.ts"
+    "db:migrate": "node dist/cli/migrate.js",
+    "db:seed": "node dist/cli/seed.js",
+    "reset-password": "node dist/cli/reset-password.js",
+    "generate-vapid": "node dist/cli/generate-vapid.js"
   },
   "dependencies": {
     "@fastify/cookie": "^11.0.2",
