@@ -539,4 +539,223 @@ describe('AgendaPage', () => {
       await screen.findByRole('button', { name: /conectar google agenda/i }),
     ).toBeInTheDocument();
   });
+
+  it('never blanks out newly selected month when an event mutation finishes after switching months', async () => {
+    vi.setSystemTime(new Date('2026-12-15T15:00:00Z'));
+    let resolvePost!: (res: Response) => void;
+    const postPromise = new Promise<Response>((resolve) => {
+      resolvePost = resolve;
+    });
+
+    const janMonth: CalendarMonthResponseDto = {
+      ...baseMonth,
+      month: '2027-01',
+      days: [
+        {
+          date: '2027-01-01',
+          kind: 'free_all_day',
+          freeWindows: [{ start: '00:00', end: '24:00' }],
+          events: [],
+          manualBusyBy: [],
+        },
+      ],
+    };
+
+    const monthRequested: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+      if (url === '/api/auth/me') return jsonResponse({ user: thiagoUser });
+      if (url.startsWith('/api/calendar/month')) {
+        const parsed = new URL(url, 'http://localhost');
+        const m = parsed.searchParams.get('month') ?? '2026-12';
+        monthRequested.push(m);
+        return jsonResponse(m === '2027-01' ? janMonth : baseMonth);
+      }
+      if (url === '/api/calendar/google/status') {
+        return jsonResponse(baseGoogleStatus);
+      }
+      if (url === '/api/calendar/events' && method === 'POST') {
+        return postPromise;
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const user = userEvent.setup();
+    renderAgenda('/app/hub/agenda?ideaId=idea-99&ideaTitle=Brunch+de+Sabado');
+
+    expect(
+      await screen.findByRole('button', { name: /15 de dezembro/i }),
+    ).toBeInTheDocument();
+
+    // Start creating an event while on December 2026
+    await user.click(screen.getByRole('button', { name: /salvar evento/i }));
+
+    // Switch to January 2027 while POST is still in flight
+    await user.click(screen.getByRole('button', { name: /próximo mês/i }));
+    expect(
+      await screen.findByRole('button', {
+        name: /1 de janeiro.*dia inteiro livre/i,
+      }),
+    ).toBeInTheDocument();
+
+    const callsBeforeResolve = monthRequested.filter(
+      (m) => m === '2026-12',
+    ).length;
+
+    // Resolve the stale December POST
+    resolvePost(
+      jsonResponse(
+        {
+          event: { ...sampleEvent, title: 'Brunch de Sabado' },
+          syncWarnings: [],
+        },
+        201,
+      ),
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.queryByRole('button', { name: /salvar evento/i }),
+      ).not.toBeInTheDocument();
+    });
+
+    // January remains loaded with its availability dot and selected-day panel,
+    // and December is not re-requested after switching.
+    expect(
+      await screen.findByRole('button', {
+        name: /1 de janeiro.*dia inteiro livre/i,
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('region', { name: /detalhes do dia selecionado/i }),
+    ).toBeInTheDocument();
+    expect(
+      monthRequested.filter((m) => m === '2026-12').length,
+    ).toBe(callsBeforeResolve);
+  });
+
+  it('maps Google "primary" alias to the primary calendar id and preserves empty freebusyCalendarIds', async () => {
+    vi.setSystemTime(new Date('2026-12-15T15:00:00Z'));
+    const aliasStatus: GoogleCalendarStatusDto = {
+      configured: true,
+      partners: [
+        { username: 'thiago', connected: true, email: 'thiago@gmail.com' },
+        { username: 'nathaly', connected: false, email: null },
+      ],
+      targetCalendarId: 'primary',
+      freebusyCalendarIds: ['primary'],
+      calendars: [
+        { id: 'thiago@gmail.com', summary: 'Minha Agenda', primary: true },
+        { id: 'work@group.calendar.google.com', summary: 'Trabalho', primary: false },
+      ],
+      windows: baseGoogleStatus.windows,
+    };
+
+    let currentStatus: GoogleCalendarStatusDto = aliasStatus;
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async (input, init) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        const method = init?.method ?? 'GET';
+        if (url === '/api/auth/me') return jsonResponse({ user: thiagoUser });
+        if (url.startsWith('/api/calendar/month')) return jsonResponse(baseMonth);
+        if (url === '/api/calendar/google/status') {
+          return jsonResponse(currentStatus);
+        }
+        if (
+          url === '/api/calendar/google/preferences' &&
+          method === 'PATCH'
+        ) {
+          const payload = JSON.parse(String(init?.body ?? '{}')) as {
+            targetCalendarId: string;
+            freebusyCalendarIds: string[];
+          };
+          currentStatus = {
+            ...currentStatus,
+            targetCalendarId: payload.targetCalendarId,
+            freebusyCalendarIds: payload.freebusyCalendarIds,
+          };
+          return jsonResponse(currentStatus);
+        }
+        return new Response(null, { status: 404 });
+      });
+
+    const user = userEvent.setup();
+    renderAgenda();
+
+    const targetSelect = (await screen.findByLabelText(
+      /agenda destino/i,
+    )) as HTMLSelectElement;
+    expect(targetSelect.value).toBe('thiago@gmail.com');
+
+    const primaryCheckbox = screen.getByRole('checkbox', {
+      name: /minha agenda/i,
+    });
+    expect(primaryCheckbox).toBeChecked();
+
+    // Uncheck primary so freebusyCalendarIds becomes [] and save
+    await user.click(primaryCheckbox);
+    expect(primaryCheckbox).not.toBeChecked();
+    await user.click(
+      screen.getByRole('button', { name: /salvar preferências/i }),
+    );
+
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledWith(
+        '/api/calendar/google/preferences',
+        expect.objectContaining({
+          method: 'PATCH',
+          body: JSON.stringify({
+            targetCalendarId: 'thiago@gmail.com',
+            freebusyCalendarIds: [],
+          }),
+        }),
+      );
+    });
+
+    // Stays unchecked after server responds with freebusyCalendarIds: []
+    expect(primaryCheckbox).not.toBeChecked();
+  });
+
+  it('rejects all-day events with endDate before startDate and enforces min-h-[44px] on Desvincular', async () => {
+    vi.setSystemTime(new Date('2026-12-15T15:00:00Z'));
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async (input) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url === '/api/auth/me') return jsonResponse({ user: thiagoUser });
+        if (url.startsWith('/api/calendar/month')) return jsonResponse(baseMonth);
+        if (url === '/api/calendar/google/status') {
+          return jsonResponse(baseGoogleStatus);
+        }
+        return new Response(null, { status: 404 });
+      });
+
+    const user = userEvent.setup();
+    renderAgenda('/app/hub/agenda?ideaId=idea-7&ideaTitle=Viagem+de+Fim+de+Semana');
+
+    const unlinkButton = await screen.findByRole('button', {
+      name: /desvincular/i,
+    });
+    expect(unlinkButton.className).toMatch(/min-h-\[44px\]/);
+
+    await user.click(screen.getByRole('checkbox', { name: /dia inteiro/i }));
+    const endDateInput = screen.getByLabelText(/data de término/i);
+    await user.clear(endDateInput);
+    await user.type(endDateInput, '2026-12-10');
+
+    await user.click(screen.getByRole('button', { name: /salvar evento/i }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(
+      /data de término não pode ser anterior ao início/i,
+    );
+    expect(
+      fetchSpy.mock.calls.some(([input, init]) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        return url === '/api/calendar/events' && init?.method === 'POST';
+      }),
+    ).toBe(false);
+  });
 });

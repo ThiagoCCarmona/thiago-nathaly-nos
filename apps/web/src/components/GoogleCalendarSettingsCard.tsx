@@ -16,6 +16,10 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { ApiError, apiFetch } from '../lib/api';
 
+function resolveCalendarIdAlias(id: string, primaryCalId: string): string {
+  return id === 'primary' ? primaryCalId : id;
+}
+
 const PARTNER_NAMES: Record<CoupleUsername, string> = {
   thiago: 'Thiago',
   nathaly: 'Nathaly',
@@ -71,17 +75,27 @@ export function GoogleCalendarSettingsCard({
 
   const hasStatus = Boolean(status);
   const freebusyKey = status?.freebusyCalendarIds.join('|') ?? '';
+  const calendarsKey =
+    status?.calendars.map((cal) => `${cal.id}:${cal.primary ? 1 : 0}`).join('|') ??
+    '';
   useEffect(() => {
     if (!status) {
       return;
     }
-    setTargetCalendarId(status.targetCalendarId ?? 'primary');
-    setFreebusyCalendarIds(
-      status.freebusyCalendarIds.length > 0
-        ? status.freebusyCalendarIds
-        : ['primary'],
+    const primaryCalId =
+      status.calendars.find((cal) => cal.primary)?.id ?? 'primary';
+    setTargetCalendarId(
+      resolveCalendarIdAlias(status.targetCalendarId ?? 'primary', primaryCalId),
     );
-  }, [status?.targetCalendarId, freebusyKey, hasStatus]);
+    const resolvedFreebusy = Array.from(
+      new Set(
+        status.freebusyCalendarIds.map((id) =>
+          resolveCalendarIdAlias(id, primaryCalId),
+        ),
+      ),
+    );
+    setFreebusyCalendarIds(resolvedFreebusy);
+  }, [status?.targetCalendarId, freebusyKey, calendarsKey, hasStatus]);
 
   useEffect(() => {
     if (!status) {

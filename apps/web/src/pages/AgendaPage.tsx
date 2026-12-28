@@ -272,6 +272,8 @@ export function AgendaPage() {
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const mountedRef = useRef(true);
+  const monthRef = useRef(month);
+  monthRef.current = month;
   const monthSeqRef = useRef(0);
   const statusSeqRef = useRef(0);
   const appliedIdeaPrefillRef = useRef<string | null>(null);
@@ -287,6 +289,9 @@ export function AgendaPage() {
 
   const loadMonth = useCallback(
     async (targetMonth: string, refresh = false) => {
+      if (monthRef.current !== targetMonth) {
+        return;
+      }
       const seq = ++monthSeqRef.current;
       setMonthError(null);
       setMonthLoading(true);
@@ -299,11 +304,23 @@ export function AgendaPage() {
         const data = await apiFetch<CalendarMonthResponseDto>(
           `/api/calendar/month?${params.toString()}`,
         );
-        if (!mountedRef.current || seq !== monthSeqRef.current) return;
+        if (
+          !mountedRef.current ||
+          seq !== monthSeqRef.current ||
+          monthRef.current !== targetMonth
+        ) {
+          return;
+        }
         setMonthData(data);
         setMonthError(null);
       } catch (err) {
-        if (!mountedRef.current || seq !== monthSeqRef.current) return;
+        if (
+          !mountedRef.current ||
+          seq !== monthSeqRef.current ||
+          monthRef.current !== targetMonth
+        ) {
+          return;
+        }
         setMonthData(null);
         setMonthError(
           err instanceof ApiError
@@ -311,7 +328,11 @@ export function AgendaPage() {
             : 'Não foi possível carregar a agenda agora.',
         );
       } finally {
-        if (mountedRef.current && seq === monthSeqRef.current) {
+        if (
+          mountedRef.current &&
+          seq === monthSeqRef.current &&
+          monthRef.current === targetMonth
+        ) {
           setMonthLoading(false);
         }
       }
@@ -404,7 +425,8 @@ export function AgendaPage() {
   }
 
   function handleChangeMonth(delta: number) {
-    const nextMonth = shiftYearMonth(month, delta);
+    const nextMonth = shiftYearMonth(monthRef.current, delta);
+    monthRef.current = nextMonth;
     setMonth(nextMonth);
     setConfirmDeleteId(null);
     setSelectedDate(
@@ -474,11 +496,16 @@ export function AgendaPage() {
       return;
     }
 
+    if (form.allDay && form.endDate < form.startDate) {
+      setFormError('A data de término não pode ser anterior ao início.');
+      return;
+    }
+
     const startsAt = form.allDay
       ? `${form.startDate}T00:00:00.000Z`
       : localDateTimeToIso(form.startDate, form.startTime);
     const endsAt = form.allDay
-      ? `${addDaysIsoDate(form.endDate < form.startDate ? form.startDate : form.endDate, 1)}T00:00:00.000Z`
+      ? `${addDaysIsoDate(form.endDate, 1)}T00:00:00.000Z`
       : localDateTimeToIso(form.endDate, form.endTime);
 
     if (Date.parse(endsAt) <= Date.parse(startsAt)) {
@@ -521,7 +548,7 @@ export function AgendaPage() {
       setComposerOpen(false);
       setEditingEvent(null);
       clearIdeaParams();
-      await loadMonth(month, false);
+      await loadMonth(monthRef.current, false);
     } catch (err) {
       if (!mountedRef.current) return;
       setFormError(
@@ -547,7 +574,7 @@ export function AgendaPage() {
       if (!mountedRef.current) return;
       setConfirmDeleteId(null);
       setSyncWarnings(result.syncWarnings);
-      await loadMonth(month, false);
+      await loadMonth(monthRef.current, false);
     } catch (err) {
       if (!mountedRef.current) return;
       setActionError(
@@ -577,7 +604,7 @@ export function AgendaPage() {
         });
       }
       if (!mountedRef.current) return;
-      await loadMonth(month, false);
+      await loadMonth(monthRef.current, false);
     } catch (err) {
       if (!mountedRef.current) return;
       setActionError(
@@ -727,7 +754,7 @@ export function AgendaPage() {
 
       <section
         aria-label="Calendário mensal"
-        className="nos-card flex flex-col gap-4 p-4 sm:p-5"
+        className="nos-card flex flex-col gap-4 px-2.5 py-4 sm:p-5"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
@@ -845,7 +872,7 @@ export function AgendaPage() {
               </button>
             </div>
           </div>
-        ) : monthLoading && !activeMonthData ? (
+        ) : !activeMonthData ? (
           <p
             role="status"
             className="m-0 py-8 text-center text-[14px] text-[var(--nos-ink-secondary)]"
@@ -856,7 +883,7 @@ export function AgendaPage() {
           <div className="flex flex-col gap-1.5">
             <div
               aria-hidden="true"
-              className="grid grid-cols-7 gap-1.5 text-center text-[11px] font-medium text-[var(--nos-ink-secondary)]"
+              className="grid grid-cols-7 gap-1 text-center text-[11px] font-medium text-[var(--nos-ink-secondary)] sm:gap-1.5"
             >
               {WEEKDAY_HEADERS.map((label) => (
                 <span key={label} className="py-1">
@@ -864,7 +891,7 @@ export function AgendaPage() {
                 </span>
               ))}
             </div>
-            <div className="grid grid-cols-7 gap-1.5">
+            <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
               {gridCells.map((isoDate, idx) => {
                 if (!isoDate) {
                   return <div key={`empty-${idx}`} aria-hidden="true" />;
@@ -926,7 +953,7 @@ export function AgendaPage() {
                     onClick={() =>
                       setForm((prev) => ({ ...prev, linkedIdeaId: null }))
                     }
-                    className="text-[12px] font-medium text-[var(--nos-ink-secondary)] underline hover:text-[var(--nos-ink-primary)]"
+                    className="inline-flex min-h-[44px] items-center rounded-[10px] px-2 text-[12px] font-medium text-[var(--nos-ink-secondary)] underline hover:text-[var(--nos-ink-primary)]"
                   >
                     Desvincular
                   </button>
@@ -1361,7 +1388,9 @@ export function AgendaPage() {
         error={googleError}
         onRetry={() => void loadGoogleStatus()}
         onStatusChange={(next) => setGoogleStatus(next)}
-        onMonthRefresh={(refresh) => void loadMonth(month, Boolean(refresh))}
+        onMonthRefresh={(refresh) =>
+          void loadMonth(monthRef.current, Boolean(refresh))
+        }
       />
     </div>
   );
