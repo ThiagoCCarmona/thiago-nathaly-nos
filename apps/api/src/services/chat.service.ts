@@ -102,6 +102,9 @@ interface JoinedChatMessageRow {
 
 function clampLimit(value: number | undefined, fallback: number): number {
   const candidate = value ?? fallback;
+  if (!Number.isFinite(candidate)) {
+    return fallback;
+  }
   return Math.min(MAX_CHAT_LIMIT, Math.max(1, Math.trunc(candidate)));
 }
 
@@ -115,10 +118,14 @@ function parseCoupleUsername(value: string): CoupleUsername {
 
 function formatChatPushPreview(body: string, mediaCount: number): string {
   if (body.length > 0) {
-    if (body.length <= MAX_PUSH_PREVIEW_LENGTH) {
+    const codePoints = Array.from(body);
+    if (codePoints.length <= MAX_PUSH_PREVIEW_LENGTH) {
       return body;
     }
-    return `${body.slice(0, MAX_PUSH_PREVIEW_LENGTH - 1).trimEnd()}…`;
+    return `${codePoints
+      .slice(0, MAX_PUSH_PREVIEW_LENGTH - 1)
+      .join('')
+      .trimEnd()}…`;
   }
   return mediaCount === 1 ? 'Enviou uma foto' : `Enviou ${mediaCount} fotos`;
 }

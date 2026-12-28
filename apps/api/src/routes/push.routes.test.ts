@@ -6,6 +6,7 @@ import {
   type WsServerEvent,
 } from '@nos/shared';
 import { describe, expect, it, vi } from 'vitest';
+import webpush, { type RequestOptions } from 'web-push';
 import WebSocket from 'ws';
 import { buildApp } from '../app.js';
 import { loadEnv } from '../config/env.js';
@@ -346,14 +347,23 @@ describe('WebSocket Hub & Push Notification routes', () => {
   });
 
   it('delivers presets and custom push to multiple devices, emits WS notification_received, logs history, and prunes 410/404 endpoints', async () => {
-    const sentCalls: Array<{ endpoint: string; payload: Record<string, unknown> }> = [];
+    const sentCalls: Array<{
+      endpoint: string;
+      payload: Record<string, unknown>;
+      options?: RequestOptions;
+    }> = [];
     let failGone = false;
     let failServerError = false;
 
-    const sendWebPush: WebPushSendFn = async (subscription, payload) => {
+    const sendWebPush: WebPushSendFn = async (
+      subscription,
+      payload,
+      options,
+    ) => {
       sentCalls.push({
         endpoint: subscription.endpoint,
         payload: JSON.parse(payload) as Record<string, unknown>,
+        options,
       });
       if (failGone && subscription.endpoint === 'https://push.example/nathaly-stale') {
         const err = Object.assign(new Error('Gone'), { statusCode: 410 });
@@ -456,6 +466,14 @@ describe('WebSocket Hub & Push Notification routes', () => {
             title: preset.title,
             body: preset.body,
             deepLink: '/app/hub/notificacoes',
+          });
+          expect(call.options).toEqual({
+            vapidDetails: {
+              subject: 'mailto:nos@example.com',
+              publicKey: 'test-vapid-public-key',
+              privateKey: 'test-vapid-private-key',
+            },
+            timeout: 10_000,
           });
         }
 
@@ -746,5 +764,96 @@ describe('WebSocket Hub & Push Notification routes', () => {
     } finally {
       await app.close();
     }
+  });
+
+  it('passes per-call vapidDetails and timeout: 10_000 to webpush.sendNotification without mutating global setVapidDetails, and logs rejected pruning promises', async () => {
+    const setVapidSpy = vi.spyOn(webpush, 'setVapidDetails');
+    const sendNotificationSpy = vi
+      .spyOn(webpush, 'sendNotification')
+      .mockResolvedValue({ statusCode: 201, body: '', headers: {} });
+
+    const env = loadEnv({
+      NODE_ENV: 'test',
+      VAPID_PUBLIC_KEY: 'per-call-pub',
+      VAPID_PRIVATE_KEY: 'per-call-priv',
+      VAPID_SUBJECT: 'mailto:per-call@example.com',
+    });
+    const authRepo = createInMemoryAuthRepository();
+    const authService = createAuthService(authRepo);
+    await authService.seedCoupleUsers({
+      thiago: 'thiago-strong-password',
+      nathaly: 'nathaly-strong-password',
+    });
+    const [thiagoUser, nathalyUser] = authRepo.getUsers();
+    const pushRepo = createInMemoryPushRepository({
+      getUsers: () => authRepo.getUsers(),
+    });
+    await pushRepo.upsertSubscription(nathalyUser!.id, {
+      endpoint: 'https://push.example/per-call-device',
+      keys: { p256dh: 'p-key', auth: 'a-key' },
+    });
+
+    const pushService = createPushService(pushRepo, { env });
+    expect(setVapidSpy).not.toHaveBeenCalled();
+
+    await pushService.notifyPartner({
+      senderId: thiagoUser!.id,
+      recipientId: nathalyUser!.id,
+      title: 'Oi',
+      body: 'Teste',
+      category: 'custom',
+      deepLink: '/app/hub/notificacoes',
+    });
+
+    expect(sendNotificationSpy).toHaveBeenCalledTimes(1);
+    expect(sendNotificationSpy.mock.calls[0]?.[2]).toEqual({
+      vapidDetails: {
+        subject: 'mailto:per-call@example.com',
+        publicKey: 'per-call-pub',
+        privateKey: 'per-call-priv',
+      },
+      timeout: 10_000,
+    });
+    setVapidSpy.mockRestore();
+    sendNotificationSpy.mockRestore();
+
+    // Rejected pruning promise logs error without throwing.
+    const logger = {
+      info: vi.fn(),
+      warn: vi.fn(),
+      error: vi.fn(),
+    };
+    const pruneFailRepo = createInMemoryPushRepository({
+      getUsers: () => authRepo.getUsers(),
+    });
+    await pruneFailRepo.upsertSubscription(nathalyUser!.id, {
+      endpoint: 'https://push.example/stale-prune-fail',
+      keys: { p256dh: 'p', auth: 'a' },
+    });
+    vi.spyOn(pruneFailRepo, 'deleteSubscriptionByEndpoint').mockRejectedValue(
+      new Error('db prune failure'),
+    );
+    const pruneFailService = createPushService(pruneFailRepo, {
+      env,
+      logger,
+      sendWebPush: async () => {
+        throw Object.assign(new Error('Gone'), { statusCode: 410 });
+      },
+    });
+
+    await expect(
+      pruneFailService.notifyPartner({
+        senderId: thiagoUser!.id,
+        recipientId: nathalyUser!.id,
+        title: 'Oi',
+        body: 'Prune test',
+        category: 'custom',
+        deepLink: '/app/hub/notificacoes',
+      }),
+    ).resolves.toMatchObject({ title: 'Oi' });
+    expect(logger.error).toHaveBeenCalledWith(
+      'Failed to prune stale push subscription',
+      { error: 'db prune failure' },
+    );
   });
 });

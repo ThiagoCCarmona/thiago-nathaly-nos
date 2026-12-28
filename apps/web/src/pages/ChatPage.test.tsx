@@ -914,4 +914,195 @@ describe('ChatPage', () => {
     expect(readCalls).toBe(0);
     expect(socket.sent).toContainEqual({ type: 'chat_focus', focused: false });
   });
+
+  it('catches up missed messages on WebSocket reconnect without duplicating existing or older paginated messages', async () => {
+    globalThis.WebSocket = MockWebSocket as unknown as typeof WebSocket;
+    setVisibilityState('visible');
+
+    let messageGetCalls = 0;
+    let readCalls = 0;
+
+    const olderMsg: ChatMessageDto = {
+      id: 'msg-0',
+      sender: nathalySender,
+      body: 'Mensagem antiga paginada',
+      media: [],
+      readAt: '2026-12-28T10:00:00.000Z',
+      createdAt: '2026-12-28T09:00:00.000Z',
+    };
+    const missedMsg: ChatMessageDto = {
+      id: 'msg-missed',
+      sender: nathalySender,
+      body: 'Chegou enquanto caiu',
+      media: [],
+      readAt: null,
+      createdAt: '2026-12-28T18:20:00.000Z',
+    };
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async (input, init) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        const method = init?.method ?? 'GET';
+
+        if (url === '/api/auth/me') {
+          return jsonResponse({ user: thiagoUser });
+        }
+        if (url === '/api/avatars/profiles') {
+          return jsonResponse({ profiles: avatarProfiles });
+        }
+        if (url === '/api/chat/messages?limit=30' && method === 'GET') {
+          messageGetCalls += 1;
+          if (messageGetCalls === 1) {
+            return jsonResponse({
+              messages: initialMessages,
+              nextCursor: 'msg-1',
+            });
+          }
+          return jsonResponse({
+            messages: [...initialMessages, missedMsg],
+            nextCursor: 'msg-1',
+          });
+        }
+        if (
+          url === '/api/chat/messages?before=msg-1&limit=30' &&
+          method === 'GET'
+        ) {
+          return jsonResponse({
+            messages: [olderMsg],
+            nextCursor: null,
+          });
+        }
+        if (url === '/api/chat/read' && method === 'POST') {
+          readCalls += 1;
+          return jsonResponse({
+            readAt: '2026-12-28T18:21:00.000Z',
+            updatedCount: 1,
+          });
+        }
+        return new Response(null, { status: 404 });
+      });
+
+    const user = userEvent.setup();
+    renderChatPage();
+
+    expect(
+      await screen.findByText('Oi amor, como foi o dia?'),
+    ).toBeInTheDocument();
+
+    // Load older paginated message so we verify reconnect merge keeps it intact
+    await user.click(
+      screen.getByRole('button', { name: /carregar mensagens anteriores/i }),
+    );
+    expect(
+      await screen.findByText('Mensagem antiga paginada'),
+    ).toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(MockWebSocket.instances).toHaveLength(1);
+    });
+    const firstSocket = MockWebSocket.instances[0]!;
+    act(() => {
+      firstSocket.triggerOpen();
+    });
+    // Initial open must NOT trigger a redundant catch-up fetch
+    expect(messageGetCalls).toBe(1);
+
+    const readCallsBeforeDisconnect = readCalls;
+
+    // Simulate disconnect and reconnect via RealtimeProvider timer
+    vi.useFakeTimers();
+    act(() => {
+      firstSocket.readyState = 3;
+      firstSocket.onclose?.(new CloseEvent('close'));
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_100);
+    });
+
+    expect(MockWebSocket.instances).toHaveLength(2);
+    const secondSocket = MockWebSocket.instances[1]!;
+
+    vi.useRealTimers();
+    await act(async () => {
+      secondSocket.triggerOpen();
+      await Promise.resolve();
+    });
+
+    expect(await screen.findByText('Chegou enquanto caiu')).toBeInTheDocument();
+    expect(messageGetCalls).toBe(2);
+    expect(fetchSpy).toHaveBeenCalledWith(
+      '/api/chat/messages?limit=30',
+      expect.objectContaining({ credentials: 'include' }),
+    );
+    expect(screen.getAllByText('Oi amor, como foi o dia?')).toHaveLength(1);
+    expect(screen.getByText('Mensagem antiga paginada')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(readCalls).toBeGreaterThan(readCallsBeforeDisconnect);
+    });
+
+    // Verify chronological DOM ordering: olderMsg < msg-1 < msg-2 < missedMsg
+    const articles = screen.getAllByRole('article');
+    expect(articles.map((el) => el.textContent ?? '')).toEqual([
+      expect.stringContaining('Mensagem antiga paginada'),
+      expect.stringContaining('Oi amor, como foi o dia?'),
+      expect.stringContaining('Foi ótimo! Olha essa foto.'),
+      expect.stringContaining('Chegou enquanto caiu'),
+    ]);
+  });
+
+  it('omits "As demais foram mantidas." when all uploaded photos fail and ignores Enter while IME is composing', async () => {
+    globalThis.WebSocket = MockWebSocket as unknown as typeof WebSocket;
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async (input, init) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        const method = init?.method ?? 'GET';
+        if (url === '/api/auth/me') {
+          return jsonResponse({ user: thiagoUser });
+        }
+        if (url === '/api/avatars/profiles') {
+          return jsonResponse({ profiles: avatarProfiles });
+        }
+        if (url.startsWith('/api/chat/messages') && method === 'GET') {
+          return jsonResponse({ messages: [], nextCursor: null });
+        }
+        if (url === '/api/chat/read' && method === 'POST') {
+          return jsonResponse({
+            readAt: '2026-12-28T18:10:00.000Z',
+            updatedCount: 0,
+          });
+        }
+        if (url === '/api/media/upload' && method === 'POST') {
+          return jsonResponse({ error: 'Formato inválido' }, 400);
+        }
+        return new Response(null, { status: 404 });
+      });
+
+    const user = userEvent.setup();
+    renderChatPage();
+
+    expect(
+      await screen.findByText(/nenhuma mensagem ainda/i),
+    ).toBeInTheDocument();
+
+    const fileInput = screen.getByLabelText(/selecionar fotos para o chat/i);
+    await user.upload(
+      fileInput,
+      new File(['bad'], 'bad.png', { type: 'image/png' }),
+    );
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/1 foto não pôde ser enviada/i);
+    expect(alert).not.toHaveTextContent(/As demais foram mantidas/i);
+
+    const textarea = screen.getByRole('textbox', { name: /^mensagem$/i });
+    await user.type(textarea, 'Teste IME');
+    fireEvent.keyDown(textarea, { key: 'Enter', isComposing: true });
+    expect(fetchSpy).not.toHaveBeenCalledWith(
+      '/api/chat/messages',
+      expect.objectContaining({ method: 'POST' }),
+    );
+  });
 });

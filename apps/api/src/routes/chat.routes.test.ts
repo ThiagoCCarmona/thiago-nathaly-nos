@@ -505,6 +505,21 @@ describe('Private 1:1 couple chat routes', () => {
           deepLink: '/app/chat',
         });
 
+        const emojiBody = `${'a'.repeat(118)}🎉extra`;
+        const emojiRes = await app.inject({
+          method: 'POST',
+          url: '/api/chat/messages',
+          headers: { cookie: thiagoCookie },
+          payload: { body: emojiBody },
+        });
+        expect(emojiRes.statusCode).toBe(201);
+        expect(notifyPartnerSpy).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            body: `${'a'.repeat(118)}🎉…`,
+            deepLink: '/app/chat',
+          }),
+        );
+
         // Photo-only previews: 1 photo vs multiple photos.
         const p1 = await uploadImage(thiagoCookie, 'private_chat');
         const p2 = await uploadImage(thiagoCookie, 'private_chat');

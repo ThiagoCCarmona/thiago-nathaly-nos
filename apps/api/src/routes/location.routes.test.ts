@@ -259,6 +259,7 @@ describe('Location & OwnTracks routes', () => {
         mode: 3,
         monitoring: 1,
         cmd: true,
+        auth: true,
         url: 'https://nos.tccodes.com.br/api/location/owntracks',
         username: 'nathaly',
         password: 'nathaly-otrc-secret',

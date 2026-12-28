@@ -826,6 +826,122 @@ describe('MapaPage', () => {
     expect(leafletMockState.layerGroups[1]?.getLayers()).toHaveLength(2);
   });
 
+  it('clears distanceMeters instead of showing stale overview distance when partner pauses via WS mid-flight during resume', async () => {
+    let overviewCalls = 0;
+    let resolveResumeOverview!: (res: Response) => void;
+    const resumeOverviewPromise = new Promise<Response>((resolve) => {
+      resolveResumeOverview = resolve;
+    });
+
+    const pausedThiagoPartners = makePartners().map((partner) =>
+      partner.username === 'thiago'
+        ? {
+            ...partner,
+            lat: null,
+            lng: null,
+            accuracy: null,
+            battery: null,
+            sharingPaused: true,
+            insidePlaceIds: [],
+            insidePlaceNames: [],
+          }
+        : partner,
+    );
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/auth/me') {
+        return new Response(JSON.stringify({ user: thiagoUser }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url === '/api/location/overview') {
+        overviewCalls += 1;
+        if (overviewCalls === 1) {
+          return new Response(
+            JSON.stringify(
+              makeOverview({
+                partners: pausedThiagoPartners,
+                distanceMeters: null,
+              }),
+            ),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return resumeOverviewPromise;
+      }
+      if (url === '/api/avatars/profiles') {
+        return new Response(JSON.stringify({ profiles: avatarProfiles }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url === '/api/location/sharing' && init?.method === 'PATCH') {
+        return new Response(JSON.stringify({ sharingPaused: false }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const user = userEvent.setup();
+    renderMapa();
+
+    const resumeBtn = await screen.findByRole('button', {
+      name: /retomar compartilhamento/i,
+    });
+    await waitFor(() => {
+      expect(MockWebSocket.instances).toHaveLength(1);
+    });
+    const socket = MockWebSocket.instances[0]!;
+    act(() => {
+      socket.triggerOpen();
+    });
+
+    await user.click(resumeBtn);
+    await waitFor(() => {
+      expect(overviewCalls).toBe(2);
+    });
+
+    // While resume overview is still in flight, Nathaly pauses sharing over WS
+    act(() => {
+      socket.emitMessage({
+        type: 'location_update',
+        partner: {
+          userId: 'u-nathaly',
+          username: 'nathaly',
+          displayName: 'Nathaly',
+          lat: null,
+          lng: null,
+          accuracy: null,
+          battery: null,
+          recordedAt: new Date().toISOString(),
+          sharingPaused: true,
+          insidePlaceIds: [],
+          insidePlaceNames: [],
+          updatedAt: new Date().toISOString(),
+        },
+        distanceMeters: null,
+      });
+    });
+
+    // Now the stale overview resolves with BOTH partners unpaused and distanceMeters: 2600
+    await act(async () => {
+      resolveResumeOverview(
+        new Response(JSON.stringify(makeOverview()), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+      await resumeOverviewPromise;
+    });
+
+    expect(screen.queryByText('2,6 km')).not.toBeInTheDocument();
+    expect(screen.getByText('Indisponível')).toBeInTheDocument();
+  });
+
   it('creates a saved place using map-click coordinates, edits, and deletes with inline confirmation', async () => {
     const createdPlace: SavedPlaceDto = {
       id: '33333333-3333-4333-8333-333333333333',

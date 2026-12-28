@@ -14,7 +14,7 @@ import {
 } from '@nos/shared';
 import { and, asc, desc, eq, inArray, ne } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
-import webpush from 'web-push';
+import webpush, { type RequestOptions } from 'web-push';
 import type { AppEnv } from '../config/env.js';
 import type { AppDatabase } from '../db/client.js';
 import {
@@ -29,6 +29,7 @@ import type { RealtimeHub } from './realtime.hub.js';
 const DEFAULT_NOTIFICATIONS_DEEP_LINK = '/app/hub/notificacoes';
 const DEFAULT_HISTORY_LIMIT = 50;
 const MAX_HISTORY_LIMIT = 100;
+const WEB_PUSH_TIMEOUT_MS = 10_000;
 
 export class PushNotFoundError extends Error {
   readonly statusCode: 404;
@@ -111,11 +112,13 @@ export interface WebPushSubscription {
 export type WebPushSendFn = (
   subscription: WebPushSubscription,
   payload: string,
+  options?: RequestOptions,
 ) => Promise<unknown>;
 
 export interface PushLogger {
   info(message: string): void;
   warn(message: string, meta?: Record<string, unknown>): void;
+  error?(message: string, meta?: Record<string, unknown>): void;
 }
 
 export interface PushServiceOptions {
@@ -263,6 +266,28 @@ export function createPgPushRepository(db: AppDatabase): PushRepository {
     return row ? mapLogRow(row) : null;
   }
 
+  async function findPresetById(
+    id: string,
+  ): Promise<QuickNotificationRecord | null> {
+    if (!isUuid(id)) {
+      return null;
+    }
+    const [row] = await db
+      .select({
+        id: quickNotifications.id,
+        title: quickNotifications.title,
+        body: quickNotifications.body,
+        icon: quickNotifications.icon,
+        sortOrder: quickNotifications.sortOrder,
+        createdAt: quickNotifications.createdAt,
+      })
+      .from(quickNotifications)
+      .where(eq(quickNotifications.id, id))
+      .limit(1);
+
+    return row ?? null;
+  }
+
   return {
     async seedDefaultPresets(
       presets: readonly QuickNotificationDto[],
@@ -365,25 +390,7 @@ export function createPgPushRepository(db: AppDatabase): PushRepository {
         );
     },
 
-    async findPresetById(id: string): Promise<QuickNotificationRecord | null> {
-      if (!isUuid(id)) {
-        return null;
-      }
-      const [row] = await db
-        .select({
-          id: quickNotifications.id,
-          title: quickNotifications.title,
-          body: quickNotifications.body,
-          icon: quickNotifications.icon,
-          sortOrder: quickNotifications.sortOrder,
-          createdAt: quickNotifications.createdAt,
-        })
-        .from(quickNotifications)
-        .where(eq(quickNotifications.id, id))
-        .limit(1);
-
-      return row ?? null;
-    },
+    findPresetById,
 
     async createPreset(
       input: CreateQuickNotificationInput,
@@ -435,7 +442,7 @@ export function createPgPushRepository(db: AppDatabase): PushRepository {
       }
 
       if (Object.keys(updates).length === 0) {
-        return this.findPresetById(id);
+        return findPresetById(id);
       }
 
       const [row] = await db
@@ -577,13 +584,24 @@ export function createPushService(
       : {
           info: (msg) => console.info(msg),
           warn: (msg, meta) => console.warn(msg, meta),
+          error: (msg, meta) => console.error(msg, meta),
         });
+
+  const sendOptions: RequestOptions = vapidConfigured
+    ? {
+        vapidDetails: {
+          subject: vapidSubject!,
+          publicKey: vapidPublicKey!,
+          privateKey: vapidPrivateKey!,
+        },
+        timeout: WEB_PUSH_TIMEOUT_MS,
+      }
+    : { timeout: WEB_PUSH_TIMEOUT_MS };
 
   let sendFn: WebPushSendFn | null = options.sendWebPush ?? null;
   if (!sendFn && vapidConfigured) {
-    webpush.setVapidDetails(vapidSubject!, vapidPublicKey!, vapidPrivateKey!);
-    sendFn = (subscription, payload) =>
-      webpush.sendNotification(subscription, payload);
+    sendFn = (subscription, payload, reqOptions) =>
+      webpush.sendNotification(subscription, payload, reqOptions);
   }
 
   async function resolvePartnerId(senderId: string): Promise<string> {
@@ -689,6 +707,7 @@ export function createPushService(
                 },
               },
               payload,
+              sendOptions,
             );
           } catch (err: unknown) {
             const statusCode = getHttpStatusCode(err);
@@ -707,7 +726,19 @@ export function createPushService(
         }),
       );
 
-      void results;
+      for (const result of results) {
+        if (result.status === 'rejected') {
+          const reason: unknown = result.reason;
+          const meta = {
+            error: reason instanceof Error ? reason.message : String(reason),
+          };
+          if (logger?.error) {
+            logger.error('Failed to prune stale push subscription', meta);
+          } else {
+            logger?.warn('Failed to prune stale push subscription', meta);
+          }
+        }
+      }
       return log;
     },
 

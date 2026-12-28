@@ -56,13 +56,18 @@ const pushEndpointSchema = z
   .trim()
   .url('Endpoint de push inválido')
   .max(2048)
-  .refine(
-    (url) =>
-      url.startsWith('https://') ||
-      url.startsWith('http://localhost') ||
-      url.startsWith('http://127.0.0.1'),
-    'Endpoint de push deve usar HTTPS',
-  );
+  .refine((url) => {
+    try {
+      const parsed = new URL(url);
+      return (
+        parsed.protocol === 'https:' ||
+        (parsed.protocol === 'http:' &&
+          (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1'))
+      );
+    } catch {
+      return false;
+    }
+  }, 'Endpoint de push deve usar HTTPS');
 
 export const pushSubscriptionInputSchema = z.object({
   endpoint: pushEndpointSchema,
@@ -303,7 +308,7 @@ export const owntracksTransitionSchema = z.object({
   tst: z.number().finite().int().positive().optional(),
   desc: z.string().optional(),
   rid: z.string().optional(),
-  wtst: z.number().finite().int().positive().optional(),
+  wtst: z.number().finite().int().nonnegative().optional(),
 });
 export type OwnTracksTransitionPayload = z.infer<
   typeof owntracksTransitionSchema

@@ -15,7 +15,7 @@ import {
   type SavedPlaceDto,
   type UpdateSavedPlaceInput,
 } from '@nos/shared';
-import { asc, eq, inArray, lt, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, lt, sql } from 'drizzle-orm';
 import type { AppEnv } from '../config/env.js';
 import type { AppDatabase } from '../db/client.js';
 import {
@@ -140,6 +140,10 @@ export interface PendingCommandFlags {
   pendingLocationRequest: boolean;
 }
 
+export interface DrainedPendingCommands extends PendingCommandFlags {
+  savedPlaces: SavedPlaceRecord[];
+}
+
 export interface LocationStateMutation {
   lat: number | null;
   lng: number | null;
@@ -198,7 +202,7 @@ export interface LocationRepository {
   ): Promise<SavedPlaceRecord | null>;
   deleteSavedPlace(id: string): Promise<boolean>;
   setPendingLocationRequest(username: CoupleUsername): Promise<boolean>;
-  drainPendingCommands(userId: string): Promise<PendingCommandFlags>;
+  drainPendingCommands(userId: string): Promise<DrainedPendingCommands>;
 }
 
 export interface LocationLogger {
@@ -595,7 +599,12 @@ export function createPgLocationRepository(
         if (result.pruneHistoryBefore) {
           await tx
             .delete(locationHistory)
-            .where(lt(locationHistory.recordedAt, result.pruneHistoryBefore));
+            .where(
+              and(
+                eq(locationHistory.userId, userId),
+                lt(locationHistory.recordedAt, result.pruneHistoryBefore),
+              ),
+            );
         }
 
         if (result.stateUpdate) {
@@ -900,9 +909,15 @@ export function createPgLocationRepository(
       return updated.length > 0;
     },
 
-    async drainPendingCommands(userId: string): Promise<PendingCommandFlags> {
+    async drainPendingCommands(
+      userId: string,
+    ): Promise<DrainedPendingCommands> {
       if (!isUuid(userId)) {
-        return { pendingWaypointsSync: false, pendingLocationRequest: false };
+        return {
+          pendingWaypointsSync: false,
+          pendingLocationRequest: false,
+          savedPlaces: [],
+        };
       }
 
       return db.transaction(async (tx) => {
@@ -917,8 +932,29 @@ export function createPgLocationRepository(
           .limit(1);
 
         if (!row) {
-          return { pendingWaypointsSync: false, pendingLocationRequest: false };
+          return {
+            pendingWaypointsSync: false,
+            pendingLocationRequest: false,
+            savedPlaces: [],
+          };
         }
+
+        const places = row.pendingWaypointsSync
+          ? await tx
+              .select({
+                id: savedPlaces.id,
+                name: savedPlaces.name,
+                lat: savedPlaces.lat,
+                lng: savedPlaces.lng,
+                radiusMeters: savedPlaces.radiusMeters,
+                notifyEnter: savedPlaces.notifyEnter,
+                notifyExit: savedPlaces.notifyExit,
+                color: savedPlaces.color,
+                createdAt: savedPlaces.createdAt,
+              })
+              .from(savedPlaces)
+              .orderBy(asc(savedPlaces.createdAt), asc(savedPlaces.id))
+          : [];
 
         if (row.pendingWaypointsSync || row.pendingLocationRequest) {
           await tx
@@ -933,6 +969,7 @@ export function createPgLocationRepository(
         return {
           pendingWaypointsSync: row.pendingWaypointsSync,
           pendingLocationRequest: row.pendingLocationRequest,
+          savedPlaces: places,
         };
       });
     },
@@ -1047,22 +1084,21 @@ export function createLocationService(
   async function buildRemoteCommands(
     userId: string,
   ): Promise<OwnTracksRemoteCommand[]> {
-    const flags = await repo.drainPendingCommands(userId);
+    const drained = await repo.drainPendingCommands(userId);
     const commands: OwnTracksRemoteCommand[] = [];
 
-    if (flags.pendingWaypointsSync) {
-      const places = await repo.listSavedPlaces();
+    if (drained.pendingWaypointsSync) {
       commands.push({
         _type: 'cmd',
         action: 'setWaypoints',
         waypoints: {
           _type: 'waypoints',
-          waypoints: places.map(toOwnTracksWaypoint),
+          waypoints: drained.savedPlaces.map(toOwnTracksWaypoint),
         },
       });
     }
 
-    if (flags.pendingLocationRequest) {
+    if (drained.pendingLocationRequest) {
       commands.push({
         _type: 'cmd',
         action: 'reportLocation',
@@ -1144,6 +1180,27 @@ export function createLocationService(
 
               return repo.applyLocationUpdate(user.id, ({ state, places }) => {
                 const baseState = state ?? defaultState(user.id, now);
+                const isHistorical =
+                  baseState.recordedAt !== null &&
+                  recordedAt.getTime() < baseState.recordedAt.getTime();
+                if (isHistorical) {
+                  return {
+                    historyEntry: {
+                      userId: user.id,
+                      lat: data.lat,
+                      lng: data.lon,
+                      accuracy,
+                      battery,
+                      recordedAt,
+                    },
+                    pruneHistoryBefore: cutoff,
+                    output: {
+                      alerts: [] as PendingGeofenceAlert[],
+                      shouldBroadcast: false,
+                    },
+                  };
+                }
+
                 const insideSet = new Set(baseState.insidePlaceIdsJson);
                 const lastTransitions: Record<string, LocationTransitionEntry> =
                   { ...baseState.lastTransitionJson };
@@ -1243,6 +1300,31 @@ export function createLocationService(
 
               return repo.applyLocationUpdate(user.id, ({ state, places }) => {
                 const baseState = state ?? defaultState(user.id, now);
+                const isHistorical =
+                  baseState.recordedAt !== null &&
+                  recordedAt.getTime() < baseState.recordedAt.getTime();
+                if (isHistorical) {
+                  const historyEntry: LocationHistoryInsert | undefined =
+                    data.lat !== undefined && data.lon !== undefined
+                      ? {
+                          userId: user.id,
+                          lat: data.lat,
+                          lng: data.lon,
+                          accuracy: data.acc ?? null,
+                          battery: baseState.battery,
+                          recordedAt,
+                        }
+                      : undefined;
+                  return {
+                    historyEntry,
+                    pruneHistoryBefore: cutoff,
+                    output: {
+                      alerts: [] as PendingGeofenceAlert[],
+                      shouldBroadcast: false,
+                    },
+                  };
+                }
+
                 const insideSet = new Set(baseState.insidePlaceIdsJson);
                 const lastTransitions: Record<string, LocationTransitionEntry> =
                   { ...baseState.lastTransitionJson };
@@ -1431,6 +1513,7 @@ export function createLocationService(
         mode: 3,
         monitoring: 1,
         cmd: true,
+        auth: true,
         url: OWNTRACKS_INGEST_URL,
         username,
         password: token,

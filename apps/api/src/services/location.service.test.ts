@@ -836,6 +836,172 @@ describe('LocationService', () => {
     ).toBe(true);
   });
 
+  it('ignores out-of-order delayed location and transition pings for live state, WS, and geofence alerts while still logging history and draining commands', async () => {
+    const {
+      locationService,
+      locationRepo,
+      thiagoUser,
+      nathalyUser,
+      thiagoSocket,
+      nathalySocket,
+      notifySpy,
+      now,
+      advanceMs,
+    } = await setupLocationFixture();
+
+    const casa = await locationService.createSavedPlace({
+      name: 'Casa',
+      lat: CASA_LAT,
+      lng: CASA_LNG,
+      radiusMeters: 150,
+      notifyEnter: true,
+      notifyExit: true,
+      color: 'pink',
+    });
+
+    // Clear initial waypoints sync flag.
+    await locationService.ingestOwntracksPayload('nathaly', { _type: 'lwt' }, now());
+
+    // Seed an expired history row for Thiago (> 7 days old) to verify per-user pruning.
+    const eightDaysAgo = new Date(now().getTime() - 8 * 24 * 60 * 60 * 1000);
+    locationRepo.seedHistoryEntry({
+      userId: thiagoUser.id,
+      lat: CASA_LAT,
+      lng: CASA_LNG,
+      accuracy: 10,
+      battery: 90,
+      recordedAt: eightDaysAgo,
+    });
+    locationRepo.seedHistoryEntry({
+      userId: nathalyUser.id,
+      lat: CASA_LAT,
+      lng: CASA_LNG,
+      accuracy: 10,
+      battery: 90,
+      recordedAt: eightDaysAgo,
+    });
+
+    // Current fresh ping: Nathaly is 500m north of Casa (outside) at t = 12:00:00Z.
+    const freshLat = shiftNorth(CASA_LAT, 500);
+    const freshTst = Math.floor(now().getTime() / 1000);
+    await locationService.ingestOwntracksPayload(
+      'nathaly',
+      {
+        _type: 'location',
+        lat: freshLat,
+        lon: CASA_LNG,
+        acc: 12,
+        batt: 80,
+        tst: freshTst,
+      },
+      now(),
+    );
+    expect(notifySpy).toHaveBeenCalledTimes(0);
+
+    // Queue a remote command so we verify delayed pings still drain it.
+    await locationService.requestPartnerRefresh('thiago');
+    thiagoSocket.clear();
+    nathalySocket.clear();
+
+    // Advance wall clock by 2 minutes; delayed _type: 'location' arrives with tst 10 minutes OLDER,
+    // right inside Casa! Must NOT overwrite live state, emit WS, or fire geofence alert.
+    advanceMs(2 * 60_000);
+    const oldLocTst = freshTst - 600;
+    const delayedLocCmds = await locationService.ingestOwntracksPayload(
+      'nathaly',
+      {
+        _type: 'location',
+        lat: CASA_LAT,
+        lon: CASA_LNG,
+        acc: 8,
+        batt: 42,
+        tst: oldLocTst,
+      },
+      now(),
+    );
+    expect(delayedLocCmds.map((c) => c.action)).toEqual(['reportLocation']);
+    expect(notifySpy).toHaveBeenCalledTimes(0);
+    expect(thiagoSocket.events()).toEqual([]);
+    expect(nathalySocket.events()).toEqual([]);
+
+    let nathalyState = (await locationService.getOverview()).partners.find(
+      (p) => p.username === 'nathaly',
+    )!;
+    expect(nathalyState.lat).toBeCloseTo(freshLat, 6);
+    expect(nathalyState.battery).toBe(80);
+    expect(nathalyState.accuracy).toBe(12);
+    expect(nathalyState.insidePlaceIds).toEqual([]);
+    expect(nathalyState.recordedAt).toBe(new Date(freshTst * 1000).toISOString());
+
+    // Queue another command and send a delayed _type: 'transition' enter with coordinates inside Casa.
+    await locationService.requestPartnerRefresh('thiago');
+    const oldTransTst = freshTst - 300;
+    const delayedTransCmds = await locationService.ingestOwntracksPayload(
+      'nathaly',
+      {
+        _type: 'transition',
+        event: 'enter',
+        rid: casa.id,
+        lat: CASA_LAT,
+        lon: CASA_LNG,
+        acc: 10,
+        tst: oldTransTst,
+      },
+      now(),
+    );
+    expect(delayedTransCmds.map((c) => c.action)).toEqual(['reportLocation']);
+    expect(notifySpy).toHaveBeenCalledTimes(0);
+    expect(thiagoSocket.events()).toEqual([]);
+    expect(nathalySocket.events()).toEqual([]);
+
+    nathalyState = (await locationService.getOverview()).partners.find(
+      (p) => p.username === 'nathaly',
+    )!;
+    expect(nathalyState.lat).toBeCloseTo(freshLat, 6);
+    expect(nathalyState.insidePlaceIds).toEqual([]);
+    expect(nathalyState.recordedAt).toBe(new Date(freshTst * 1000).toISOString());
+
+    // Both delayed coordinate readings were persisted to location_history,
+    // Nathaly's >7d row was pruned, and Thiago's row remained untouched (per-user prune).
+    const history = locationRepo.getHistory();
+    expect(
+      history.filter((entry) => entry.userId === nathalyUser.id).map((h) => h.recordedAt.getTime()),
+    ).toEqual([freshTst * 1000, oldLocTst * 1000, oldTransTst * 1000]);
+    expect(
+      history.filter((entry) => entry.userId === thiagoUser.id),
+    ).toHaveLength(1);
+  });
+
+  it('drains saved places atomically inside drainPendingCommands without issuing a separate listSavedPlaces call and enables auth: true in .otrc', async () => {
+    const { locationService, locationRepo, now } = await setupLocationFixture();
+
+    await locationService.createSavedPlace({
+      name: 'Casa',
+      lat: CASA_LAT,
+      lng: CASA_LNG,
+      radiusMeters: 150,
+      notifyEnter: true,
+      notifyExit: true,
+      color: 'pink',
+    });
+
+    const listPlacesSpy = vi.spyOn(locationRepo, 'listSavedPlaces');
+    const commands = await locationService.ingestOwntracksPayload(
+      'thiago',
+      { _type: 'status' },
+      now(),
+    );
+    expect(commands).toHaveLength(1);
+    expect(commands[0]).toMatchObject({ _type: 'cmd', action: 'setWaypoints' });
+    expect(listPlacesSpy).not.toHaveBeenCalled();
+
+    expect(locationService.buildOtrcConfig('thiago')).toMatchObject({
+      _type: 'configuration',
+      auth: true,
+      username: 'thiago',
+    });
+  });
+
   it('returns false/null cleanly for non-UUID place identifiers', async () => {
     const { locationService } = await setupLocationFixture();
     expect(

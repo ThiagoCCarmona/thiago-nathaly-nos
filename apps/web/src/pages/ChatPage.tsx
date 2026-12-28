@@ -124,6 +124,34 @@ function prependUniqueMessages(
   return [...uniqueOlder, ...existing];
 }
 
+function mergeMissedMessages(
+  existing: ChatMessageDto[],
+  incoming: ChatMessageDto[],
+): ChatMessageDto[] {
+  const existingIds = new Set(existing.map((msg) => msg.id));
+  const added = incoming.filter((msg) => {
+    if (existingIds.has(msg.id)) {
+      return false;
+    }
+    existingIds.add(msg.id);
+    return true;
+  });
+  if (added.length === 0) {
+    return existing;
+  }
+  return [...existing, ...added].sort((a, b) => {
+    const timeA = Date.parse(a.createdAt);
+    const timeB = Date.parse(b.createdAt);
+    if (Number.isFinite(timeA) && Number.isFinite(timeB) && timeA !== timeB) {
+      return timeA - timeB;
+    }
+    if (a.createdAt !== b.createdAt) {
+      return a.createdAt.localeCompare(b.createdAt);
+    }
+    return a.id.localeCompare(b.id);
+  });
+}
+
 export function ChatPage() {
   const { user } = useAuth();
   const { status, subscribe, send } = useRealtime();
@@ -167,6 +195,12 @@ export function ChatPage() {
   const initialLoadSeqRef = useRef(0);
   const activeTabRef = useRef<ChatTab>(activeTab);
   const messagesLoadedRef = useRef(false);
+  const messagesRef = useRef<ChatMessageDto[]>([]);
+  const prevWsStatusRef = useRef(status);
+  const hasSeenOpenRef = useRef(status === 'open');
+  const needsReconnectCatchUpRef = useRef(false);
+  const catchUpInFlightRef = useRef(false);
+  const pendingCatchUpRef = useRef(false);
   const sendRef = useRef(send);
   const userRef = useRef(user);
   const conversationTabRef = useRef<HTMLButtonElement | null>(null);
@@ -189,6 +223,16 @@ export function ChatPage() {
   activeTabRef.current = activeTab;
   sendRef.current = send;
   userRef.current = user;
+
+  const updateMessages = useCallback(
+    (updater: (prev: ChatMessageDto[]) => ChatMessageDto[]) => {
+      const next = updater(messagesRef.current);
+      messagesRef.current = next;
+      setMessages(next);
+      return next;
+    },
+    [],
+  );
 
   const stopOutgoingTyping = useCallback(() => {
     if (typingIdleTimerRef.current !== null) {
@@ -238,7 +282,7 @@ export function ChatPage() {
         return;
       }
       messagesLoadedRef.current = true;
-      setMessages(page.messages);
+      updateMessages(() => page.messages);
       setNextCursor(page.nextCursor);
       shouldScrollBottomRef.current = true;
       markReadSilently();
@@ -257,7 +301,7 @@ export function ChatPage() {
         setLoadingMessages(false);
       }
     }
-  }, [markReadSilently]);
+  }, [markReadSilently, updateMessages]);
 
   const loadMediaGallery = useCallback(async () => {
     setMediaError(null);
@@ -279,6 +323,85 @@ export function ChatPage() {
       setLoadingMedia(false);
     }
   }, []);
+
+  const catchUpMissedMessages = useCallback(async () => {
+    if (!mountedRef.current || !messagesLoadedRef.current) {
+      return;
+    }
+    if (catchUpInFlightRef.current) {
+      pendingCatchUpRef.current = true;
+      return;
+    }
+
+    catchUpInFlightRef.current = true;
+    try {
+      const page = await apiFetch<ChatMessagePage>(
+        `/api/chat/messages?limit=${MESSAGES_PAGE_LIMIT}`,
+      );
+      if (!mountedRef.current) {
+        return;
+      }
+
+      const existingIds = new Set(messagesRef.current.map((msg) => msg.id));
+      const added = page.messages.filter((msg) => !existingIds.has(msg.id));
+      if (added.length === 0) {
+        return;
+      }
+
+      updateMessages((prev) => mergeMissedMessages(prev, page.messages));
+
+      if (added.some((msg) => msg.media.length > 0)) {
+        if (activeTabRef.current === 'media') {
+          void loadMediaGallery();
+        } else {
+          setMediaDirty(true);
+        }
+      }
+
+      const currentUsername = userRef.current?.username;
+      if (
+        currentUsername !== undefined &&
+        added.some((msg) => msg.sender.username !== currentUsername)
+      ) {
+        markReadSilently();
+      }
+    } catch {
+      // Transient catch-up failures must not disrupt the loaded conversation.
+    } finally {
+      catchUpInFlightRef.current = false;
+      if (
+        pendingCatchUpRef.current &&
+        mountedRef.current &&
+        messagesLoadedRef.current
+      ) {
+        pendingCatchUpRef.current = false;
+        void catchUpMissedMessages();
+      }
+    }
+  }, [loadMediaGallery, markReadSilently, updateMessages]);
+
+  // Catch up on missed messages after WebSocket reconnects
+  useEffect(() => {
+    const prevStatus = prevWsStatusRef.current;
+    prevWsStatusRef.current = status;
+
+    if (status === 'open') {
+      const shouldCatchUp =
+        needsReconnectCatchUpRef.current ||
+        (hasSeenOpenRef.current && prevStatus !== 'open');
+      hasSeenOpenRef.current = true;
+      if (shouldCatchUp && messagesLoadedRef.current) {
+        needsReconnectCatchUpRef.current = false;
+        void catchUpMissedMessages();
+      }
+    } else if (
+      (status === 'closed' &&
+        (hasSeenOpenRef.current || messagesLoadedRef.current)) ||
+      (status === 'connecting' && hasSeenOpenRef.current)
+    ) {
+      needsReconnectCatchUpRef.current = true;
+    }
+  }, [catchUpMissedMessages, status]);
 
   // Initial load of messages
   useEffect(() => {
@@ -382,7 +505,7 @@ export function ChatPage() {
         return el.scrollHeight - el.scrollTop - el.clientHeight < 140;
       })();
 
-      setMessages((prev) => {
+      updateMessages((prev) => {
         const next = appendUniqueMessage(prev, incoming);
         if (next !== prev && isNearBottom) {
           shouldScrollBottomRef.current = true;
@@ -399,7 +522,10 @@ export function ChatPage() {
       }
 
       const currentUsername = userRef.current?.username;
-      if (incoming.sender.username !== currentUsername) {
+      if (
+        currentUsername !== undefined &&
+        incoming.sender.username !== currentUsername
+      ) {
         clearPartnerTypingTimer();
         setPartnerTyping(false);
         markReadSilently();
@@ -412,7 +538,7 @@ export function ChatPage() {
         return;
       }
       const readAtMs = new Date(event.readAt).getTime();
-      setMessages((prev) => {
+      updateMessages((prev) => {
         let changed = false;
         const updated = prev.map((msg) => {
           if (msg.sender.username !== currentUsername || msg.readAt !== null) {
@@ -454,7 +580,13 @@ export function ChatPage() {
       unsubRead();
       unsubTyping();
     };
-  }, [clearPartnerTypingTimer, loadMediaGallery, markReadSilently, subscribe]);
+  }, [
+    clearPartnerTypingTimer,
+    loadMediaGallery,
+    markReadSilently,
+    subscribe,
+    updateMessages,
+  ]);
 
   // Keep scroll anchored when prepending older messages or appending new ones
   useLayoutEffect(() => {
@@ -497,7 +629,7 @@ export function ChatPage() {
           scrollTop: el.scrollTop,
         };
       }
-      setMessages((prev) => prependUniqueMessages(prev, page.messages));
+      updateMessages((prev) => prependUniqueMessages(prev, page.messages));
       setNextCursor(page.nextCursor);
     } catch (err) {
       if (!mountedRef.current) {
@@ -617,10 +749,12 @@ export function ChatPage() {
       if (failedCount > 0) {
         const detail =
           firstError instanceof ApiError ? ` (${firstError.message})` : '';
+        const keptSuffix =
+          succeeded.length > 0 ? ' As demais foram mantidas.' : '';
         setComposerError(
           failedCount === 1
-            ? `1 foto não pôde ser enviada${detail}. As demais foram mantidas.`
-            : `${failedCount} fotos não puderam ser enviadas${detail}. As demais foram mantidas.`,
+            ? `1 foto não pôde ser enviada${detail}.${keptSuffix}`
+            : `${failedCount} fotos não puderam ser enviadas${detail}.${keptSuffix}`,
         );
       } else if (overflowCount > 0) {
         setComposerError(
@@ -660,7 +794,7 @@ export function ChatPage() {
         body: JSON.stringify({ body, mediaIds }),
       });
       shouldScrollBottomRef.current = true;
-      setMessages((prev) => appendUniqueMessage(prev, created));
+      updateMessages((prev) => appendUniqueMessage(prev, created));
       setDraft('');
       setPendingMedia([]);
       if (created.media.length > 0) {
@@ -687,6 +821,9 @@ export function ChatPage() {
   }
 
   function handleComposerKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.nativeEvent.isComposing) {
+      return;
+    }
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
       void submitMessage();
@@ -827,7 +964,7 @@ export function ChatPage() {
         hidden={activeTab !== 'conversation'}
         className={
           activeTab === 'conversation'
-            ? 'flex min-h-0 flex-1 flex-col overflow-hidden rounded-[18px] border border-[var(--nos-border-subtle)] bg-[var(--nos-surface)] focus-visible:outline-none'
+            ? 'flex min-h-0 flex-1 flex-col overflow-hidden rounded-[18px] border border-[var(--nos-border-subtle)] bg-[var(--nos-surface)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--nos-pink)]'
             : 'hidden'
         }
       >
@@ -1173,7 +1310,7 @@ export function ChatPage() {
         hidden={activeTab !== 'media'}
         className={
           activeTab === 'media'
-            ? 'flex min-h-0 flex-1 flex-col overflow-y-auto rounded-[18px] border border-[var(--nos-border-subtle)] bg-[var(--nos-surface)] p-4 focus-visible:outline-none'
+            ? 'flex min-h-0 flex-1 flex-col overflow-y-auto rounded-[18px] border border-[var(--nos-border-subtle)] bg-[var(--nos-surface)] p-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--nos-pink)]'
             : 'hidden'
         }
       >

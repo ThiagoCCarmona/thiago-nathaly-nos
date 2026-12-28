@@ -7,6 +7,7 @@ import type {
 import type { LocationTransitionEntry } from '../db/schema.js';
 import {
   LocationValidationError,
+  type DrainedPendingCommands,
   type LocationHistoryInsert,
   type LocationRepository,
   type LocationStateRecord,
@@ -176,7 +177,10 @@ export function createInMemoryLocationRepository(
         if (result.pruneHistoryBefore) {
           const cutoffMs = result.pruneHistoryBefore.getTime();
           for (let i = history.length - 1; i >= 0; i -= 1) {
-            if (history[i]!.recordedAt.getTime() < cutoffMs) {
+            if (
+              history[i]!.userId === userId &&
+              history[i]!.recordedAt.getTime() < cutoffMs
+            ) {
               history.splice(i, 1);
             }
           }
@@ -358,19 +362,28 @@ export function createInMemoryLocationRepository(
       return true;
     },
 
-    async drainPendingCommands(userId: string): Promise<PendingCommandFlags> {
+    async drainPendingCommands(
+      userId: string,
+    ): Promise<DrainedPendingCommands> {
       const user = opts.getUsers().find((u) => u.id === userId);
       if (!user) {
-        return { pendingWaypointsSync: false, pendingLocationRequest: false };
+        return {
+          pendingWaypointsSync: false,
+          pendingLocationRequest: false,
+          savedPlaces: [],
+        };
       }
       const flags = getFlags(user.username);
-      const snapshot: PendingCommandFlags = {
-        pendingWaypointsSync: flags.pendingWaypointsSync,
-        pendingLocationRequest: flags.pendingLocationRequest,
-      };
+      const pendingWaypointsSync = flags.pendingWaypointsSync;
+      const pendingLocationRequest = flags.pendingLocationRequest;
+      const savedPlaces = pendingWaypointsSync ? listSortedPlacesSync() : [];
       flags.pendingWaypointsSync = false;
       flags.pendingLocationRequest = false;
-      return snapshot;
+      return {
+        pendingWaypointsSync,
+        pendingLocationRequest,
+        savedPlaces,
+      };
     },
 
     getHistory(): StoredLocationHistoryEntry[] {

@@ -114,6 +114,34 @@ describe('@nos/shared Phase 2 realtime, push, chat & location contracts', () => 
         }),
       ).toThrow();
 
+      expect(
+        pushSubscriptionInputSchema.parse({
+          endpoint: 'http://localhost:8080/push',
+          keys: { p256dh: 'k', auth: 'a' },
+        }).endpoint,
+      ).toBe('http://localhost:8080/push');
+
+      expect(
+        pushSubscriptionInputSchema.parse({
+          endpoint: 'http://127.0.0.1:8080/push',
+          keys: { p256dh: 'k', auth: 'a' },
+        }).endpoint,
+      ).toBe('http://127.0.0.1:8080/push');
+
+      expect(() =>
+        pushSubscriptionInputSchema.parse({
+          endpoint: 'http://localhost.evil.com/push',
+          keys: { p256dh: 'k', auth: 'a' },
+        }),
+      ).toThrow();
+
+      expect(() =>
+        pushSubscriptionInputSchema.parse({
+          endpoint: 'http://example.com/push',
+          keys: { p256dh: 'k', auth: 'a' },
+        }),
+      ).toThrow();
+
       const created = createQuickNotificationSchema.parse({
         title: '  Café juntos  ',
         body: '  Bora tomar um café?  ',
@@ -406,6 +434,14 @@ describe('@nos/shared Phase 2 realtime, push, chat & location contracts', () => 
       });
       expect(transition.event).toBe('enter');
       expect(transition.rid).toBe('place-1');
+
+      expect(
+        owntracksTransitionSchema.parse({
+          _type: 'transition',
+          event: 'enter',
+          wtst: 0,
+        }).wtst,
+      ).toBe(0);
 
       expect(() =>
         owntracksTransitionSchema.parse({

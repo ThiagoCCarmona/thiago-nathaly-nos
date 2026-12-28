@@ -1,6 +1,7 @@
 import {
   MAX_SAVED_PLACES,
   NEON_SUAVE_TOKENS,
+  haversineMeters,
   type AvatarFrameDto,
   type LocationOverviewDto,
   type PartnerAvatarProfile,
@@ -430,6 +431,28 @@ function collectBoundsPoints(
   return points;
 }
 
+function computeDistanceFromPartners(
+  partners: PartnerLocationDto[],
+): number | null {
+  if (partners.length < 2) {
+    return null;
+  }
+  const [first, second] = partners;
+  if (
+    !first ||
+    !second ||
+    first.sharingPaused ||
+    second.sharingPaused ||
+    first.lat === null ||
+    first.lng === null ||
+    second.lat === null ||
+    second.lng === null
+  ) {
+    return null;
+  }
+  return haversineMeters(first.lat, first.lng, second.lat, second.lng);
+}
+
 function mergeOverviewPartners(
   current: PartnerLocationDto[],
   incoming: PartnerLocationDto[],
@@ -512,7 +535,18 @@ export function MapaPage() {
   const locationEventSeqRef = useRef(0);
   const latestPartnerUpdateSeqRef = useRef<Map<string, number>>(new Map());
   const latestDistanceSeqRef = useRef(0);
+  const partnersRef = useRef<PartnerLocationDto[]>([]);
   const statusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const updatePartners = useCallback(
+    (updater: (prev: PartnerLocationDto[]) => PartnerLocationDto[]) => {
+      const next = updater(partnersRef.current);
+      partnersRef.current = next;
+      setPartners(next);
+      return next;
+    },
+    [],
+  );
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -590,7 +624,7 @@ export function MapaPage() {
       if (!isMountedRef.current || loadSeqRef.current !== requestSeq) {
         return;
       }
-      setPartners((prev) =>
+      updatePartners((prev) =>
         mergeOverviewPartners(
           prev,
           overview.partners,
@@ -621,7 +655,7 @@ export function MapaPage() {
         setLoading(false);
       }
     }
-  }, []);
+  }, [updatePartners]);
 
   useEffect(() => {
     void loadData();
@@ -633,7 +667,7 @@ export function MapaPage() {
       const eventSeq = ++locationEventSeqRef.current;
       latestPartnerUpdateSeqRef.current.set(event.partner.username, eventSeq);
       latestDistanceSeqRef.current = eventSeq;
-      setPartners((prev) => {
+      updatePartners((prev) => {
         const index = prev.findIndex(
           (item) =>
             item.userId === event.partner.userId ||
@@ -649,7 +683,7 @@ export function MapaPage() {
       setDistanceMeters(event.distanceMeters);
       setNowMs(Date.now());
     });
-  }, [subscribe]);
+  }, [subscribe, updatePartners]);
 
   const mapReady = !loading && !loadError;
 
@@ -898,7 +932,7 @@ export function MapaPage() {
       if (result.sharingPaused) {
         latestDistanceSeqRef.current = baseEventSeq;
         if (user) {
-          setPartners((prev) =>
+          updatePartners((prev) =>
             prev.map((item) =>
               item.username === user.username
                 ? {
@@ -919,7 +953,7 @@ export function MapaPage() {
         showStatus('Compartilhamento de localização pausado.');
       } else {
         if (user) {
-          setPartners((prev) =>
+          updatePartners((prev) =>
             prev.map((item) =>
               item.username === user.username
                 ? { ...item, sharingPaused: false }
@@ -933,11 +967,7 @@ export function MapaPage() {
             '/api/location/overview',
           );
           if (isMountedRef.current && resumeSeqRef.current === myResumeSeq) {
-            const selfWasUpdatedByWs = user
-              ? (latestPartnerUpdateSeqRef.current.get(user.username) ?? 0) >
-                baseEventSeq
-              : false;
-            setPartners((prev) =>
+            const mergedPartners = updatePartners((prev) =>
               mergeOverviewPartners(
                 prev,
                 overview.partners,
@@ -945,13 +975,14 @@ export function MapaPage() {
                 baseEventSeq,
               ),
             );
+            const fallbackDistance =
+              computeDistanceFromPartners(mergedPartners);
             setDistanceMeters((prev) =>
-              latestDistanceSeqRef.current <= baseEventSeq ||
-              (prev === null &&
-                !selfWasUpdatedByWs &&
-                overview.distanceMeters !== null)
-                ? overview.distanceMeters
-                : prev,
+              latestDistanceSeqRef.current <= baseEventSeq
+                ? fallbackDistance
+                : fallbackDistance === null
+                  ? null
+                  : (prev ?? fallbackDistance),
             );
             setSavedPlaces(overview.savedPlaces);
             setMaxSavedPlaces(overview.maxSavedPlaces || MAX_SAVED_PLACES);
@@ -1075,7 +1106,7 @@ export function MapaPage() {
           prev.map((item) => (item.id === editingPlaceId ? updated : item)),
         );
         if (previousPlace && previousPlace.name !== updated.name) {
-          setPartners((prev) =>
+          updatePartners((prev) =>
             prev.map((partner) => {
               const idIdx = partner.insidePlaceIds.indexOf(updated.id);
               if (idIdx === -1) {
@@ -1123,7 +1154,7 @@ export function MapaPage() {
         method: 'DELETE',
       });
       setSavedPlaces((prev) => prev.filter((item) => item.id !== place.id));
-      setPartners((prev) =>
+      updatePartners((prev) =>
         prev.map((partner) => {
           const idx = partner.insidePlaceIds.indexOf(place.id);
           if (idx === -1) {
