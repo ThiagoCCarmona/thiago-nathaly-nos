@@ -4,6 +4,8 @@ import { z } from 'zod';
 const DEV_SESSION_SECRET = 'dev-only-session-secret-minimum-32-chars';
 const DEV_ENCRYPTION_KEY = 'dev-only-encryption-key-minimum-32-chars';
 const DEV_DATABASE_URL = 'postgresql://nos:nos@localhost:5432/nos';
+const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+const DEFAULT_GOOGLE_REDIRECT_URI = `https://${APP_DOMAIN}/api/calendar/google/callback`;
 
 const optionalNonEmptyString = z
   .string()
@@ -42,6 +44,22 @@ const envSchema = z
     VAPID_SUBJECT: optionalNonEmptyString,
     OWNTRACKS_TOKEN_THIAGO: optionalNonEmptyString,
     OWNTRACKS_TOKEN_NATHALY: optionalNonEmptyString,
+    GEMINI_API_KEY: optionalNonEmptyString,
+    GEMINI_MODEL: optionalNonEmptyString,
+    GOOGLE_CLIENT_ID: optionalNonEmptyString,
+    GOOGLE_CLIENT_SECRET: optionalNonEmptyString,
+    GOOGLE_REDIRECT_URI: optionalNonEmptyString.refine(
+      (value) => {
+        if (value === undefined) return true;
+        try {
+          const parsed = new URL(value);
+          return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+        } catch {
+          return false;
+        }
+      },
+      { message: 'GOOGLE_REDIRECT_URI must be a valid http(s) URL' },
+    ),
   })
   .superRefine((data, ctx) => {
     if (data.NODE_ENV === 'production') {
@@ -85,6 +103,11 @@ export interface AppEnv {
   VAPID_SUBJECT?: string;
   OWNTRACKS_TOKEN_THIAGO?: string;
   OWNTRACKS_TOKEN_NATHALY?: string;
+  GEMINI_API_KEY?: string;
+  GEMINI_MODEL: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  GOOGLE_REDIRECT_URI: string;
 }
 
 /**
@@ -117,5 +140,10 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
     VAPID_SUBJECT: data.VAPID_SUBJECT,
     OWNTRACKS_TOKEN_THIAGO: data.OWNTRACKS_TOKEN_THIAGO,
     OWNTRACKS_TOKEN_NATHALY: data.OWNTRACKS_TOKEN_NATHALY,
+    GEMINI_API_KEY: data.GEMINI_API_KEY,
+    GEMINI_MODEL: data.GEMINI_MODEL ?? DEFAULT_GEMINI_MODEL,
+    GOOGLE_CLIENT_ID: data.GOOGLE_CLIENT_ID,
+    GOOGLE_CLIENT_SECRET: data.GOOGLE_CLIENT_SECRET,
+    GOOGLE_REDIRECT_URI: data.GOOGLE_REDIRECT_URI ?? DEFAULT_GOOGLE_REDIRECT_URI,
   };
 }

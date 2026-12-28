@@ -70,4 +70,27 @@ describe('loadEnv', () => {
     expect(env.OWNTRACKS_TOKEN_THIAGO).toBe('tok-t');
     expect(env.OWNTRACKS_TOKEN_NATHALY).toBeUndefined();
   });
+
+  it('defaults GEMINI_MODEL and GOOGLE_REDIRECT_URI and parses optional Phase 3 AI/Google credentials', () => {
+    const env = loadEnv({
+      NODE_ENV: 'test',
+      GEMINI_API_KEY: '  gem-key  ',
+      GOOGLE_CLIENT_ID: '  client-id  ',
+      GOOGLE_CLIENT_SECRET: '   ',
+    });
+    expect(env.GEMINI_API_KEY).toBe('gem-key');
+    expect(env.GEMINI_MODEL).toBe('gemini-2.5-flash');
+    expect(env.GOOGLE_CLIENT_ID).toBe('client-id');
+    expect(env.GOOGLE_CLIENT_SECRET).toBeUndefined();
+    expect(env.GOOGLE_REDIRECT_URI).toBe('https://nos.tccodes.com.br/api/calendar/google/callback');
+  });
+
+  it('rejects non-URL GOOGLE_REDIRECT_URI strings', () => {
+    expect(() =>
+      loadEnv({
+        NODE_ENV: 'test',
+        GOOGLE_REDIRECT_URI: 'not-a-valid-url',
+      }),
+    ).toThrow(/GOOGLE_REDIRECT_URI/);
+  });
 });

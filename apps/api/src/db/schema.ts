@@ -1,9 +1,19 @@
 import type {
   AccentColor,
+  BudgetTier,
   CounterMode,
   FrameConfig,
+  GoalCategory,
+  GoalStatus,
+  IdeaCategory,
+  IdeaSource,
+  IdeaStatus,
   PlaceColor,
   QuickNotificationIcon,
+  SacCategory,
+  SacSeverity,
+  SacStatus,
+  SacTriageTurn,
 } from '@nos/shared';
 import {
   type AnyPgColumn,
@@ -17,6 +27,7 @@ import {
   primaryKey,
   text,
   timestamp,
+  unique,
   uuid,
 } from 'drizzle-orm/pg-core';
 
@@ -353,3 +364,225 @@ export const chatMessageMedia = pgTable(
   },
   (table) => [primaryKey({ columns: [table.messageId, table.mediaId] })],
 );
+
+/* -------------------------------------------------------------------------- */
+/* Phase 3: Ideas, SAC, Couple Calendar, Goals & Widget Tokens                */
+/* -------------------------------------------------------------------------- */
+
+export const ideas = pgTable(
+  'ideas',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    ownerUserId: uuid('owner_user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    category: text('category').$type<IdeaCategory>().notNull(),
+    title: text('title').notNull(),
+    notes: text('notes'),
+    neighborhood: text('neighborhood'),
+    budgetTier: text('budget_tier').$type<BudgetTier>(),
+    tagsJson: jsonb('tags_json').$type<string[]>().notNull().default([]),
+    url: text('url'),
+    isSecret: boolean('is_secret').notNull().default(false),
+    status: text('status').$type<IdeaStatus>().notNull().default('pending'),
+    targetUserId: uuid('target_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    source: text('source').$type<IdeaSource>().notNull().default('manual'),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [index('ideas_owner_user_id_idx').on(table.ownerUserId)],
+);
+
+export const sacTickets = pgTable(
+  'sac_tickets',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    protocolCode: text('protocol_code').notNull().unique(),
+    complainantId: uuid('complainant_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    respondentId: uuid('respondent_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    category: text('category').$type<SacCategory>().notNull(),
+    severity: text('severity').$type<SacSeverity>().notNull(),
+    summary: text('summary').notNull(),
+    details: text('details').notNull(),
+    expectedResolution: text('expected_resolution').notNull(),
+    incidentDate: date('incident_date', { mode: 'string' }),
+    status: text('status').$type<SacStatus>().notNull().default('ABERTA'),
+    rawTranscriptJson: jsonb('raw_transcript_json')
+      .$type<SacTriageTurn[]>()
+      .notNull()
+      .default([]),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index('sac_tickets_complainant_id_idx').on(table.complainantId),
+    index('sac_tickets_respondent_id_idx').on(table.respondentId),
+  ],
+);
+
+export const sacMessages = pgTable(
+  'sac_messages',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    ticketId: uuid('ticket_id')
+      .notNull()
+      .references(() => sacTickets.id, { onDelete: 'cascade' }),
+    senderId: uuid('sender_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    body: text('body').notNull(),
+    aiAssisted: boolean('ai_assisted').notNull().default(false),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [index('sac_messages_ticket_id_idx').on(table.ticketId)],
+);
+
+export const sacStatusHistory = pgTable(
+  'sac_status_history',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    ticketId: uuid('ticket_id')
+      .notNull()
+      .references(() => sacTickets.id, { onDelete: 'cascade' }),
+    fromStatus: text('from_status').$type<SacStatus>(),
+    toStatus: text('to_status').$type<SacStatus>().notNull(),
+    changedByUserId: uuid('changed_by_user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    note: text('note'),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [index('sac_status_history_ticket_id_idx').on(table.ticketId)],
+);
+
+export const googleIntegrations = pgTable('google_integrations', {
+  userId: uuid('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  email: text('email').notNull(),
+  encryptedRefreshToken: text('encrypted_refresh_token').notNull(),
+  targetCalendarId: text('target_calendar_id').notNull().default('primary'),
+  freebusyCalendarIdsJson: jsonb('freebusy_calendar_ids_json')
+    .$type<string[]>()
+    .notNull()
+    .default(['primary']),
+  updatedAt: timestamp('updated_at', { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
+export const coupleEvents = pgTable(
+  'couple_events',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    title: text('title').notNull(),
+    description: text('description'),
+    location: text('location'),
+    startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
+    endsAt: timestamp('ends_at', { withTimezone: true }).notNull(),
+    allDay: boolean('all_day').notNull().default(false),
+    linkedIdeaId: uuid('linked_idea_id').references(() => ideas.id, {
+      onDelete: 'set null',
+    }),
+    createdByUserId: uuid('created_by_user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    googleEventIdThiago: text('google_event_id_thiago'),
+    googleEventIdNathaly: text('google_event_id_nathaly'),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [index('couple_events_starts_at_idx').on(table.startsAt)],
+);
+
+export const manualBusyDays = pgTable(
+  'manual_busy_days',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    date: date('date', { mode: 'string' }).notNull(),
+    note: text('note'),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique('manual_busy_days_user_date_unique').on(table.userId, table.date),
+  ],
+);
+
+export const goals = pgTable('goals', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  title: text('title').notNull(),
+  description: text('description'),
+  category: text('category').$type<GoalCategory>().notNull().default('outros'),
+  targetDate: date('target_date', { mode: 'string' }),
+  status: text('status').$type<GoalStatus>().notNull().default('EM_ANDAMENTO'),
+  manualProgress: integer('manual_progress'),
+  promotedTimelineItemId: uuid('promoted_timeline_item_id').references(
+    () => timelineItems.id,
+    { onDelete: 'set null' },
+  ),
+  completedAt: timestamp('completed_at', { withTimezone: true }),
+  createdByUserId: uuid('created_by_user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  createdAt: timestamp('created_at', { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
+export const goalSteps = pgTable(
+  'goal_steps',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    goalId: uuid('goal_id')
+      .notNull()
+      .references(() => goals.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    done: boolean('done').notNull().default(false),
+    sortOrder: integer('sort_order').notNull().default(0),
+  },
+  (table) => [index('goal_steps_goal_id_idx').on(table.goalId)],
+);
+
+export const widgetTokens = pgTable('widget_tokens', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: uuid('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  label: text('label').notNull(),
+  tokenHash: text('token_hash').notNull().unique(),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
