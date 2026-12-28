@@ -291,6 +291,8 @@ export function createInMemoryCalendarRepository(
         id: next.id,
         title: next.title,
         startsAt: next.startsAt.toISOString(),
+        endsAt: next.endsAt.toISOString(),
+        allDay: next.allDay,
         location: next.location,
       };
     },

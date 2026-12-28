@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import type {
-  CalendarMonthResponseDto,
-  CoupleEventDto,
-  GoogleCalendarListItem,
-  GoogleCalendarStatusDto,
+import {
+  widgetSummaryDtoSchema,
+  type CalendarMonthResponseDto,
+  type CoupleEventDto,
+  type GoogleCalendarListItem,
+  type GoogleCalendarStatusDto,
 } from '@nos/shared';
 import Fastify from 'fastify';
 import { describe, expect, it, vi } from 'vitest';
@@ -19,6 +20,7 @@ import { createCalendarService } from '../services/calendar.service.js';
 import { createInMemoryCalendarRepository } from '../services/calendar.test-helpers.js';
 import {
   createGoogleCalendarClient,
+  toGoogleEventRequestBody,
   type GoogleCalendarClient,
 } from '../services/google-calendar.client.js';
 import type { PushService } from '../services/push.service.js';
@@ -1075,8 +1077,190 @@ describe('calendar routes', () => {
       id: nextEvent.id,
       title: 'Piquenique',
       startsAt: '2026-12-15T18:00:00.000Z',
+      endsAt: '2026-12-15T20:00:00.000Z',
+      allDay: false,
       location: 'Parque Ibirapuera',
     });
+    expect(widgetSummaryDtoSchema.shape.nextEvent.parse(upcoming)).toEqual(
+      upcoming,
+    );
+
+    await app.close();
+  });
+
+  it('builds Google PATCH payloads with explicit nulls for cleared fields and allDay toggles', () => {
+    const allDayPatch = toGoogleEventRequestBody(
+      {
+        title: 'Viagem',
+        description: null,
+        location: null,
+        startsAt: '2026-12-24T00:00:00.000Z',
+        endsAt: '2026-12-25T00:00:00.000Z',
+        allDay: true,
+      },
+      'patch',
+    );
+    expect(allDayPatch).toEqual({
+      summary: 'Viagem',
+      description: null,
+      location: null,
+      start: { date: '2026-12-24', dateTime: null, timeZone: null },
+      end: { date: '2026-12-25', dateTime: null, timeZone: null },
+    });
+
+    const timedPatch = toGoogleEventRequestBody(
+      {
+        title: 'Jantar',
+        description: null,
+        location: 'Restaurante',
+        startsAt: '2026-12-24T22:00:00.000Z',
+        endsAt: '2026-12-25T00:00:00.000Z',
+        allDay: false,
+        timeZone: 'America/Sao_Paulo',
+      },
+      'patch',
+    );
+    expect(timedPatch).toEqual({
+      summary: 'Jantar',
+      description: null,
+      location: 'Restaurante',
+      start: {
+        dateTime: '2026-12-24T22:00:00.000Z',
+        timeZone: 'America/Sao_Paulo',
+        date: null,
+      },
+      end: {
+        dateTime: '2026-12-25T00:00:00.000Z',
+        timeZone: 'America/Sao_Paulo',
+        date: null,
+      },
+    });
+  });
+
+  it('normalizes BRT (-03:00) 1-day, multi-day, and legacy UTC-shifted all-day events accurately', async () => {
+    const createEvent = vi.fn(async () => 'g-allday-1');
+    const { app, login, connectGoogle, calendarRepo, getUserId } =
+      await setupCalendarTestApp({
+        googleOverrides: { createEvent },
+      });
+
+    const thiagoCookie = await login('thiago', 'thiago-strong-password');
+    const thiagoId = getUserId('thiago');
+    await connectGoogle('thiago', thiagoCookie, 'code-thiago');
+
+    // 1. BRT 1-day exclusive midnight (-03:00)
+    const oneDayExclRes = await app.inject({
+      method: 'POST',
+      url: '/api/calendar/events',
+      headers: { cookie: thiagoCookie },
+      payload: {
+        title: 'Véspera exclusiva',
+        startsAt: '2026-12-24T00:00:00-03:00',
+        endsAt: '2026-12-25T00:00:00-03:00',
+        allDay: true,
+      },
+    });
+    expect(oneDayExclRes.statusCode).toBe(201);
+    const oneDayExcl = oneDayExclRes.json<{ event: CoupleEventDto }>().event;
+    expect(oneDayExcl.startsAt).toBe('2026-12-24T00:00:00.000Z');
+    expect(oneDayExcl.endsAt).toBe('2026-12-25T00:00:00.000Z');
+    expect(
+      toGoogleEventRequestBody(
+        {
+          title: oneDayExcl.title,
+          startsAt: oneDayExcl.startsAt,
+          endsAt: oneDayExcl.endsAt,
+          allDay: true,
+        },
+        'insert',
+      ),
+    ).toMatchObject({
+      start: { date: '2026-12-24' },
+      end: { date: '2026-12-25' },
+    });
+
+    // 2. BRT 1-day inclusive end-of-day (-03:00)
+    const oneDayInclRes = await app.inject({
+      method: 'POST',
+      url: '/api/calendar/events',
+      headers: { cookie: thiagoCookie },
+      payload: {
+        title: 'Véspera inclusiva',
+        startsAt: '2026-12-24T00:00:00-03:00',
+        endsAt: '2026-12-24T23:59:59-03:00',
+        allDay: true,
+      },
+    });
+    expect(oneDayInclRes.statusCode).toBe(201);
+    const oneDayIncl = oneDayInclRes.json<{ event: CoupleEventDto }>().event;
+    expect(oneDayIncl.startsAt).toBe('2026-12-24T00:00:00.000Z');
+    expect(oneDayIncl.endsAt).toBe('2026-12-25T00:00:00.000Z');
+
+    // 3. BRT 2-day inclusive (-03:00) -> 2026-12-24 and 2026-12-25, Google end.date 2026-12-26
+    const twoDayRes = await app.inject({
+      method: 'POST',
+      url: '/api/calendar/events',
+      headers: { cookie: thiagoCookie },
+      payload: {
+        title: 'Natal completo',
+        startsAt: '2026-12-24T00:00:00-03:00',
+        endsAt: '2026-12-25T23:59:59-03:00',
+        allDay: true,
+      },
+    });
+    expect(twoDayRes.statusCode).toBe(201);
+    const twoDay = twoDayRes.json<{ event: CoupleEventDto }>().event;
+    expect(twoDay.startsAt).toBe('2026-12-24T00:00:00.000Z');
+    expect(twoDay.endsAt).toBe('2026-12-26T00:00:00.000Z');
+    expect(
+      toGoogleEventRequestBody(
+        {
+          title: twoDay.title,
+          startsAt: twoDay.startsAt,
+          endsAt: twoDay.endsAt,
+          allDay: true,
+        },
+        'insert',
+      ),
+    ).toMatchObject({
+      start: { date: '2026-12-24' },
+      end: { date: '2026-12-26' },
+    });
+
+    // 4. Legacy UTC-shifted BRT 1-day row stored directly in repository
+    await calendarRepo.createEvent({
+      title: 'Legado BRT',
+      description: null,
+      location: null,
+      startsAt: new Date('2026-12-20T03:00:00.000Z'),
+      endsAt: new Date('2026-12-21T02:59:59.000Z'),
+      allDay: true,
+      linkedIdeaId: null,
+      createdByUserId: thiagoId,
+    });
+
+    const monthRes = await app.inject({
+      method: 'GET',
+      url: '/api/calendar/month?month=2026-12&tz=America/Sao_Paulo',
+      headers: { cookie: thiagoCookie },
+    });
+    expect(monthRes.statusCode).toBe(200);
+    const days = monthRes.json<CalendarMonthResponseDto>().days;
+    const day20 = days.find((d) => d.date === '2026-12-20')!;
+    const day21 = days.find((d) => d.date === '2026-12-21')!;
+    const day24 = days.find((d) => d.date === '2026-12-24')!;
+    const day25 = days.find((d) => d.date === '2026-12-25')!;
+    const day26 = days.find((d) => d.date === '2026-12-26')!;
+
+    expect(day20.events.map((e) => e.title)).toEqual(['Legado BRT']);
+    expect(day21.events).toEqual([]);
+    expect(day24.events.map((e) => e.title).sort()).toEqual([
+      'Natal completo',
+      'Véspera exclusiva',
+      'Véspera inclusiva',
+    ]);
+    expect(day25.events.map((e) => e.title)).toEqual(['Natal completo']);
+    expect(day26.events).toEqual([]);
 
     await app.close();
   });

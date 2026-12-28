@@ -94,38 +94,169 @@ function getHttpErrorStatus(err: unknown): number | null {
   return null;
 }
 
-function toGoogleEventRequestBody(
+const ISO_OFFSET_PARTS_RE =
+  /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})$/;
+
+function isZeroTime(hh: string, mm: string, ss: string, frac?: string): boolean {
+  return (
+    hh === '00' &&
+    mm === '00' &&
+    ss === '00' &&
+    (!frac || /^0+$/.test(frac))
+  );
+}
+
+function isEndOfDayTime(hh: string, mm: string, ss: string): boolean {
+  return hh === '23' && mm === '59' && ss === '59';
+}
+
+function getLocalDateAndMidnight(
+  isoString: string,
+  timeZone: string,
+): { date: string; isMidnight: boolean } {
+  const formatter = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  });
+  const dateObj = new Date(isoString);
+  const parts = formatter.formatToParts(dateObj);
+  const lookup = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((p) => p.type === type)?.value ?? '00';
+  const year = lookup('year');
+  const month = lookup('month');
+  const day = lookup('day');
+  const hour = String(Number(lookup('hour')) % 24).padStart(2, '0');
+  const minute = lookup('minute');
+  const second = lookup('second');
+  const ms = dateObj.getUTCMilliseconds();
+  return {
+    date: `${year}-${month}-${day}`,
+    isMidnight:
+      hour === '00' && minute === '00' && second === '00' && ms === 0,
+  };
+}
+
+function parseBoundDateAndMidnight(
+  isoString: string,
+  timeZone: string,
+): { date: string; isMidnight: boolean } {
+  const match = ISO_OFFSET_PARTS_RE.exec(isoString);
+  if (match && match[6] !== 'Z') {
+    return {
+      date: match[1]!,
+      isMidnight: isZeroTime(match[2]!, match[3]!, match[4]!, match[5]),
+    };
+  }
+  return getLocalDateAndMidnight(isoString, timeZone);
+}
+
+/**
+ * Resolves an all-day event's ISO start/end timestamps into calendar dates
+ * `[startDate, endDateExclusive)`. Handles canonical UTC midnight bounds,
+ * explicit non-UTC offsets (e.g. `-03:00`), and legacy UTC-converted instants
+ * projected into `timeZone` (default `America/Sao_Paulo`).
+ */
+export function resolveAllDayDateBounds(
+  startsAtIso: string,
+  endsAtIso: string,
+  timeZone: string = DEFAULT_CALENDAR_TIMEZONE,
+): { startDate: string; endDateExclusive: string } {
+  const startMatch = ISO_OFFSET_PARTS_RE.exec(startsAtIso);
+  const endMatch = ISO_OFFSET_PARTS_RE.exec(endsAtIso);
+
+  const isCanonicalUtc =
+    Boolean(startMatch && endMatch) &&
+    startMatch![6] === 'Z' &&
+    endMatch![6] === 'Z' &&
+    isZeroTime(
+      startMatch![2]!,
+      startMatch![3]!,
+      startMatch![4]!,
+      startMatch![5],
+    ) &&
+    (isZeroTime(endMatch![2]!, endMatch![3]!, endMatch![4]!, endMatch![5]) ||
+      isEndOfDayTime(endMatch![2]!, endMatch![3]!, endMatch![4]!));
+
+  let startDate: string;
+  let rawEndDate: string;
+  let isEndMidnight: boolean;
+
+  if (isCanonicalUtc) {
+    startDate = startMatch![1]!;
+    rawEndDate = endMatch![1]!;
+    isEndMidnight = isZeroTime(
+      endMatch![2]!,
+      endMatch![3]!,
+      endMatch![4]!,
+      endMatch![5],
+    );
+  } else {
+    const startBound = parseBoundDateAndMidnight(startsAtIso, timeZone);
+    const endBound = parseBoundDateAndMidnight(endsAtIso, timeZone);
+    startDate = startBound.date;
+    rawEndDate = endBound.date;
+    isEndMidnight = endBound.isMidnight;
+  }
+
+  const endDateExclusive =
+    rawEndDate > startDate
+      ? isEndMidnight
+        ? rawEndDate
+        : addDaysToIsoDate(rawEndDate, 1)
+      : addDaysToIsoDate(startDate, 1);
+
+  return { startDate, endDateExclusive };
+}
+
+/**
+ * Builds the Google Calendar v3 event request body. In `'patch'` mode, cleared
+ * optional fields (`description`, `location`) and the opposite `date`/`dateTime`
+ * fields are explicitly set to `null` so Google Calendar removes stale values
+ * and allows toggling `allDay`.
+ */
+export function toGoogleEventRequestBody(
   event: GoogleEventPayload,
+  mode: 'insert' | 'patch' = 'insert',
 ): calendar_v3.Schema$Event {
   const timeZone = event.timeZone ?? DEFAULT_CALENDAR_TIMEZONE;
+  const isPatch = mode === 'patch';
+
   if (event.allDay) {
-    const startDate = event.startsAt.slice(0, 10);
-    const rawEndDate = event.endsAt.slice(0, 10);
-    const isExclusiveMidnight = /T00:00:00(?:\.000)?Z$/.test(event.endsAt);
-    let endDate: string;
-    if (rawEndDate > startDate) {
-      endDate = isExclusiveMidnight
-        ? rawEndDate
-        : addDaysToIsoDate(rawEndDate, 1);
-    } else {
-      endDate = addDaysToIsoDate(startDate, 1);
-    }
+    const { startDate, endDateExclusive } = resolveAllDayDateBounds(
+      event.startsAt,
+      event.endsAt,
+      timeZone,
+    );
 
     return {
       summary: event.title,
-      description: event.description ?? undefined,
-      location: event.location ?? undefined,
-      start: { date: startDate },
-      end: { date: endDate },
+      description: isPatch ? (event.description ?? null) : (event.description ?? undefined),
+      location: isPatch ? (event.location ?? null) : (event.location ?? undefined),
+      start: isPatch
+        ? { date: startDate, dateTime: null, timeZone: null }
+        : { date: startDate },
+      end: isPatch
+        ? { date: endDateExclusive, dateTime: null, timeZone: null }
+        : { date: endDateExclusive },
     };
   }
 
   return {
     summary: event.title,
-    description: event.description ?? undefined,
-    location: event.location ?? undefined,
-    start: { dateTime: event.startsAt, timeZone },
-    end: { dateTime: event.endsAt, timeZone },
+    description: isPatch ? (event.description ?? null) : (event.description ?? undefined),
+    location: isPatch ? (event.location ?? null) : (event.location ?? undefined),
+    start: isPatch
+      ? { dateTime: event.startsAt, timeZone, date: null }
+      : { dateTime: event.startsAt, timeZone },
+    end: isPatch
+      ? { dateTime: event.endsAt, timeZone, date: null }
+      : { dateTime: event.endsAt, timeZone },
   };
 }
 
@@ -423,7 +554,7 @@ export function createGoogleCalendarClient(
         calendarId,
         eventId: googleEventId,
         sendUpdates: 'none',
-        requestBody: toGoogleEventRequestBody(event),
+        requestBody: toGoogleEventRequestBody(event, 'patch'),
       });
     },
 

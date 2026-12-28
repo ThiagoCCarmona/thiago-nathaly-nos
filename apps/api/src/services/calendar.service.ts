@@ -31,6 +31,7 @@ import {
 import { decryptSecret, encryptSecret } from '../lib/crypto.js';
 import {
   DEFAULT_CALENDAR_TIMEZONE,
+  resolveAllDayDateBounds,
   type GoogleCalendarClient,
   type GoogleEventPayload,
 } from './google-calendar.client.js';
@@ -142,6 +143,8 @@ export interface NextUpcomingEventDto {
   id: string;
   title: string;
   startsAt: string;
+  endsAt: string;
+  allDay: boolean;
   location: string | null;
 }
 
@@ -491,7 +494,11 @@ function toGoogleEventPayload(
   };
 }
 
-function formatEventDateForPush(startsAt: Date): string {
+function formatEventDateForPush(startsAt: Date, allDay: boolean): string {
+  if (allDay) {
+    const iso = startsAt.toISOString();
+    return `${iso.slice(8, 10)}/${iso.slice(5, 7)} (dia inteiro)`;
+  }
   const p = getZonedDateTimeParts(startsAt, DEFAULT_CALENDAR_TIMEZONE);
   return `${String(p.day).padStart(2, '0')}/${String(p.month).padStart(2, '0')} às ${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`;
 }
@@ -510,15 +517,17 @@ function normalizeCalendarIdList(ids: readonly string[]): string[] {
   return result;
 }
 
-function eventMatchesAllDayDate(event: CoupleEventRecord, date: string): boolean {
-  const startDate = event.startsAt.toISOString().slice(0, 10);
-  const endIso = event.endsAt.toISOString();
-  const rawEndDate = endIso.slice(0, 10);
-  const isExclusiveMidnight = /T00:00:00(?:\.000)?Z$/.test(endIso);
-  if (rawEndDate > startDate && isExclusiveMidnight) {
-    return date >= startDate && date < rawEndDate;
-  }
-  return date >= startDate && date <= rawEndDate;
+function eventMatchesAllDayDate(
+  event: CoupleEventRecord,
+  date: string,
+  timeZone: string = DEFAULT_CALENDAR_TIMEZONE,
+): boolean {
+  const { startDate, endDateExclusive } = resolveAllDayDateBounds(
+    event.startsAt.toISOString(),
+    event.endsAt.toISOString(),
+    timeZone,
+  );
+  return date >= startDate && date < endDateExclusive;
 }
 
 /** PostgreSQL-backed CalendarRepository powered by Drizzle ORM. */
@@ -981,6 +990,8 @@ export function createPgCalendarRepository(
           id: coupleEvents.id,
           title: coupleEvents.title,
           startsAt: coupleEvents.startsAt,
+          endsAt: coupleEvents.endsAt,
+          allDay: coupleEvents.allDay,
           location: coupleEvents.location,
         })
         .from(coupleEvents)
@@ -995,6 +1006,8 @@ export function createPgCalendarRepository(
         id: row.id,
         title: row.title,
         startsAt: row.startsAt.toISOString(),
+        endsAt: row.endsAt.toISOString(),
+        allDay: row.allDay,
         location: row.location,
       };
     },
@@ -1387,7 +1400,7 @@ export function createCalendarService(
         const dayEvents: CoupleEventDto[] = [];
         for (const event of events) {
           if (event.allDay) {
-            if (eventMatchesAllDayDate(event, day.date)) {
+            if (eventMatchesAllDayDate(event, day.date, timezone)) {
               dayEvents.push(toCoupleEventDto(event));
               busyIntervals.push({ startMin: 0, endMin: MINUTES_PER_DAY });
             }
@@ -1468,12 +1481,24 @@ export function createCalendarService(
       input: CreateCoupleEventInput,
     ): Promise<CalendarEventMutationResult> {
       await assertLinkedIdeaAccessible(input.linkedIdeaId, authUser.id);
-      const startsAt = new Date(input.startsAt);
-      const endsAt = new Date(input.endsAt);
-      if (endsAt.getTime() <= startsAt.getTime()) {
+      const rawStartsAt = new Date(input.startsAt);
+      const rawEndsAt = new Date(input.endsAt);
+      if (rawEndsAt.getTime() <= rawStartsAt.getTime()) {
         throw new CalendarValidationError(
           'Horário de término deve ser posterior ao início',
         );
+      }
+
+      let startsAt = rawStartsAt;
+      let endsAt = rawEndsAt;
+      if (input.allDay) {
+        const { startDate, endDateExclusive } = resolveAllDayDateBounds(
+          input.startsAt,
+          input.endsAt,
+          DEFAULT_CALENDAR_TIMEZONE,
+        );
+        startsAt = new Date(`${startDate}T00:00:00.000Z`);
+        endsAt = new Date(`${endDateExclusive}T00:00:00.000Z`);
       }
 
       let record = await repo.createEvent({
@@ -1538,7 +1563,7 @@ export function createCalendarService(
       await notifyPartnerSafely(
         authUser.id,
         'Novo evento na agenda',
-        `${authUser.displayName} marcou "${record.title}" para ${formatEventDateForPush(record.startsAt)}.`,
+        `${authUser.displayName} marcou "${record.title}" para ${formatEventDateForPush(record.startsAt, record.allDay)}.`,
       );
 
       return {
@@ -1560,24 +1585,37 @@ export function createCalendarService(
         await assertLinkedIdeaAccessible(input.linkedIdeaId, authUser.id);
       }
 
-      const mergedStartsAt = input.startsAt
+      const rawMergedStartsAt = input.startsAt
         ? new Date(input.startsAt)
         : existing.startsAt;
-      const mergedEndsAt = input.endsAt
+      const rawMergedEndsAt = input.endsAt
         ? new Date(input.endsAt)
         : existing.endsAt;
-      if (mergedEndsAt.getTime() <= mergedStartsAt.getTime()) {
+      if (rawMergedEndsAt.getTime() <= rawMergedStartsAt.getTime()) {
         throw new CalendarValidationError(
           'Horário de término deve ser posterior ao início',
         );
+      }
+
+      const nextAllDay = input.allDay ?? existing.allDay;
+      let nextStartsAt = input.startsAt ? rawMergedStartsAt : undefined;
+      let nextEndsAt = input.endsAt ? rawMergedEndsAt : undefined;
+      if (nextAllDay && (input.startsAt || input.endsAt || !existing.allDay)) {
+        const { startDate, endDateExclusive } = resolveAllDayDateBounds(
+          input.startsAt ?? existing.startsAt.toISOString(),
+          input.endsAt ?? existing.endsAt.toISOString(),
+          DEFAULT_CALENDAR_TIMEZONE,
+        );
+        nextStartsAt = new Date(`${startDate}T00:00:00.000Z`);
+        nextEndsAt = new Date(`${endDateExclusive}T00:00:00.000Z`);
       }
 
       let record = await repo.updateEvent(id, {
         title: input.title,
         description: input.description,
         location: input.location,
-        startsAt: input.startsAt ? mergedStartsAt : undefined,
-        endsAt: input.endsAt ? mergedEndsAt : undefined,
+        startsAt: nextStartsAt,
+        endsAt: nextEndsAt,
         allDay: input.allDay,
         linkedIdeaId: input.linkedIdeaId,
       });
@@ -1650,7 +1688,7 @@ export function createCalendarService(
       await notifyPartnerSafely(
         authUser.id,
         'Evento atualizado na agenda',
-        `${authUser.displayName} atualizou "${record.title}" (${formatEventDateForPush(record.startsAt)}).`,
+        `${authUser.displayName} atualizou "${record.title}" (${formatEventDateForPush(record.startsAt, record.allDay)}).`,
       );
 
       return {
