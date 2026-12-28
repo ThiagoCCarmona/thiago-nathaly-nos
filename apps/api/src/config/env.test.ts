@@ -60,4 +60,14 @@ describe('loadEnv', () => {
     expect(env.SESSION_SECRET.length).toBeGreaterThanOrEqual(32);
     expect(env.ENCRYPTION_KEY.length).toBeGreaterThanOrEqual(32);
   });
+
+  it('parses optional OwnTracks tokens as trimmed strings', () => {
+    const env = loadEnv({
+      NODE_ENV: 'test',
+      OWNTRACKS_TOKEN_THIAGO: '  tok-t  ',
+      OWNTRACKS_TOKEN_NATHALY: '   ',
+    });
+    expect(env.OWNTRACKS_TOKEN_THIAGO).toBe('tok-t');
+    expect(env.OWNTRACKS_TOKEN_NATHALY).toBeUndefined();
+  });
 });

@@ -40,6 +40,8 @@ const envSchema = z
     VAPID_PUBLIC_KEY: optionalNonEmptyString,
     VAPID_PRIVATE_KEY: optionalNonEmptyString,
     VAPID_SUBJECT: optionalNonEmptyString,
+    OWNTRACKS_TOKEN_THIAGO: optionalNonEmptyString,
+    OWNTRACKS_TOKEN_NATHALY: optionalNonEmptyString,
   })
   .superRefine((data, ctx) => {
     if (data.NODE_ENV === 'production') {
@@ -81,6 +83,8 @@ export interface AppEnv {
   VAPID_PUBLIC_KEY?: string;
   VAPID_PRIVATE_KEY?: string;
   VAPID_SUBJECT?: string;
+  OWNTRACKS_TOKEN_THIAGO?: string;
+  OWNTRACKS_TOKEN_NATHALY?: string;
 }
 
 /**
@@ -111,5 +115,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
     VAPID_PUBLIC_KEY: data.VAPID_PUBLIC_KEY,
     VAPID_PRIVATE_KEY: data.VAPID_PRIVATE_KEY,
     VAPID_SUBJECT: data.VAPID_SUBJECT,
+    OWNTRACKS_TOKEN_THIAGO: data.OWNTRACKS_TOKEN_THIAGO,
+    OWNTRACKS_TOKEN_NATHALY: data.OWNTRACKS_TOKEN_NATHALY,
   };
 }
