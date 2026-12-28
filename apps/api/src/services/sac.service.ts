@@ -760,10 +760,8 @@ export function createPgSacRepository(db: AppDatabase): SacRepository {
             .where(eq(sacTickets.id, locked.id));
         }
 
-        const [message, ticket] = await Promise.all([
-          findMessageJoined(tx, insertedMessage.id),
-          findTicketJoined(tx, eq(sacTickets.id, locked.id)),
-        ]);
+        const message = await findMessageJoined(tx, insertedMessage.id);
+        const ticket = await findTicketJoined(tx, eq(sacTickets.id, locked.id));
 
         if (!message || !ticket) {
           throw new Error('Failed to reload SAC message or ticket');
@@ -830,11 +828,9 @@ export function createPgSacRepository(db: AppDatabase): SacRepository {
           createdAt: input.timestamp,
         });
 
-        const [ticket, messages, history] = await Promise.all([
-          findTicketJoined(tx, eq(sacTickets.id, locked.id)),
-          listMessagesForTicket(tx, locked.id),
-          listHistoryForTicket(tx, locked.id),
-        ]);
+        const ticket = await findTicketJoined(tx, eq(sacTickets.id, locked.id));
+        const messages = await listMessagesForTicket(tx, locked.id);
+        const history = await listHistoryForTicket(tx, locked.id);
 
         if (!ticket) {
           throw new Error('Failed to reload updated SAC ticket');
