@@ -5,6 +5,7 @@ import type { AppEnv } from './config/env.js';
 import { authPlugin } from './plugins/auth.plugin.js';
 import { authRoutes } from './routes/auth.routes.js';
 import { avatarRoutes } from './routes/avatar.routes.js';
+import { chatRoutes } from './routes/chat.routes.js';
 import { healthRoutes } from './routes/health.routes.js';
 import { mediaRoutes } from './routes/media.routes.js';
 import { postsRoutes } from './routes/posts.routes.js';
@@ -16,6 +17,7 @@ import { wellKnownRoutes } from './routes/well-known.routes.js';
 import { wsRoutes } from './routes/ws.routes.js';
 import type { AuthService } from './services/auth.service.js';
 import type { AvatarService } from './services/avatar.service.js';
+import type { ChatService } from './services/chat.service.js';
 import type { MediaService } from './services/media.service.js';
 import type { PostsService } from './services/posts.service.js';
 import type { PushService } from './services/push.service.js';
@@ -33,6 +35,7 @@ export interface BuildAppOptions {
   avatarService?: AvatarService;
   realtimeHub?: RealtimeHub;
   pushService?: PushService;
+  chatService?: ChatService;
   checkDb: () => Promise<boolean>;
   webDistDir?: string;
   rateLimit?: {
@@ -120,6 +123,11 @@ export function buildApp(opts: BuildAppOptions): FastifyInstance {
     app.register(pushRoutes, {
       pushService: opts.pushService,
       rateLimit: opts.pushRateLimit,
+    });
+  }
+  if (opts.chatService) {
+    app.register(chatRoutes, {
+      chatService: opts.chatService,
     });
   }
   app.register(wellKnownRoutes, { env: opts.env });

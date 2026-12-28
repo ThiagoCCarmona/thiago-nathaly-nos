@@ -11,6 +11,10 @@ import {
   createPgAvatarRepository,
 } from './services/avatar.service.js';
 import {
+  createChatService,
+  createPgChatRepository,
+} from './services/chat.service.js';
+import {
   createMediaService,
   createPgMediaRepository,
 } from './services/media.service.js';
@@ -62,6 +66,11 @@ async function start(): Promise<void> {
     env,
     realtimeHub,
   });
+  const chatService = createChatService(createPgChatRepository(db), {
+    mediaRepo,
+    realtimeHub,
+    pushService,
+  });
 
   // From apps/api/dist/server.js (or apps/api/src/server.ts), ../../web/dist resolves to apps/web/dist.
   const webDistDir =
@@ -87,6 +96,7 @@ async function start(): Promise<void> {
     avatarService,
     realtimeHub,
     pushService,
+    chatService,
     checkDb,
     webDistDir,
   });
