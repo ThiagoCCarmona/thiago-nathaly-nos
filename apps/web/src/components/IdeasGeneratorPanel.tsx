@@ -562,7 +562,11 @@ export function IdeasGeneratorPanel({
                             type="button"
                             disabled={isSaving || Boolean(savedState)}
                             onClick={() =>
-                              void handleSaveSuggestion(suggestion, idx, true)
+                              void handleSaveSuggestion(
+                                suggestion,
+                                idx,
+                                savedState === 'list' ? false : true,
+                              )
                             }
                             className="nos-btn-primary text-[13px]"
                           >
@@ -574,6 +578,15 @@ export function IdeasGeneratorPanel({
                                   aria-hidden="true"
                                 />
                                 <span>Salvo no Modo Secreto</span>
+                              </>
+                            ) : savedState === 'list' ? (
+                              <>
+                                <Check
+                                  size={15}
+                                  strokeWidth={2}
+                                  aria-hidden="true"
+                                />
+                                <span>Salvo na lista</span>
                               </>
                             ) : (
                               <>

@@ -214,7 +214,7 @@ export function IdeasRandomizerPanel({ onClose }: IdeasRandomizerPanelProps) {
         selected ? (
           <div
             key={`${selected.id}-${revealKey}`}
-            className="flex flex-col gap-3 rounded-[14px] border border-[rgba(56,189,248,0.32)] bg-[var(--nos-surface)] p-4 transition-all duration-200 motion-reduce:transition-none"
+            className="nos-reveal-pop motion-reduce:animate-none flex flex-col gap-3 rounded-[14px] border border-[rgba(56,189,248,0.32)] bg-[var(--nos-surface)] p-4"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="inline-flex items-center rounded-full bg-[var(--nos-blue-soft)] px-2.5 py-1 text-[11px] font-medium text-[var(--nos-blue-text)]">

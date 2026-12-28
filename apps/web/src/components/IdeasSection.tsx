@@ -26,6 +26,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useRef,
   useState,
   type FormEvent,
 } from 'react';
@@ -140,9 +141,13 @@ export function IdeasSection({ initialSub, onSubChange }: IdeasSectionProps) {
     null,
   );
 
+  const loadSeqRef = useRef(0);
+
   const loadIdeas = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     setLoadError(null);
     setLoading(true);
+    setIdeas([]);
     try {
       const params = new URLSearchParams();
       params.set('category', category);
@@ -156,15 +161,20 @@ export function IdeasSection({ initialSub, onSubChange }: IdeasSectionProps) {
       const data = await apiFetch<{ ideas: IdeaDto[] }>(
         `/api/ideas?${params.toString()}`,
       );
+      if (seq !== loadSeqRef.current) return;
       setIdeas(data.ideas);
     } catch (err) {
+      if (seq !== loadSeqRef.current) return;
+      setIdeas([]);
       setLoadError(
         err instanceof ApiError
           ? err.message
           : 'Não foi possível carregar as ideias agora.',
       );
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [category, giftFilter]);
 
@@ -803,7 +813,7 @@ export function IdeasSection({ initialSub, onSubChange }: IdeasSectionProps) {
         <div className="nos-card p-6 text-[14px] text-[var(--nos-ink-secondary)]">
           Carregando ideias...
         </div>
-      ) : loadError && ideas.length === 0 ? null : ideas.length > 0 ? (
+      ) : loadError ? null : ideas.length > 0 ? (
         <div className="flex flex-col gap-3">
           {ideas.map((idea) => {
             const busy = busyId === idea.id;
@@ -956,17 +966,19 @@ export function IdeasSection({ initialSub, onSubChange }: IdeasSectionProps) {
                       )}
                     </button>
 
-                    <Link
-                      to={`/app/hub/agenda?ideaId=${encodeURIComponent(idea.id)}&ideaTitle=${encodeURIComponent(idea.title)}`}
-                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[12px] border border-[rgba(255,77,148,0.34)] bg-[var(--nos-pink-soft)] px-3 text-[12px] font-medium text-[var(--nos-pink-text)] no-underline transition-colors hover:border-[rgba(255,77,148,0.52)] motion-reduce:transition-none"
-                    >
-                      <CalendarPlus
-                        size={14}
-                        strokeWidth={1.75}
-                        aria-hidden="true"
-                      />
-                      <span>Agendar</span>
-                    </Link>
+                    {!idea.isSecret ? (
+                      <Link
+                        to={`/app/hub/agenda?ideaId=${encodeURIComponent(idea.id)}&ideaTitle=${encodeURIComponent(idea.title)}`}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[12px] border border-[rgba(255,77,148,0.34)] bg-[var(--nos-pink-soft)] px-3 text-[12px] font-medium text-[var(--nos-pink-text)] no-underline transition-colors hover:border-[rgba(255,77,148,0.52)] motion-reduce:transition-none"
+                      >
+                        <CalendarPlus
+                          size={14}
+                          strokeWidth={1.75}
+                          aria-hidden="true"
+                        />
+                        <span>Agendar</span>
+                      </Link>
+                    ) : null}
                   </div>
 
                   <div className="flex items-center gap-1.5">

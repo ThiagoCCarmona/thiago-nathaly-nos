@@ -340,4 +340,35 @@ describe('GoalsSection', () => {
     await user.click(screen.getByRole('button', { name: 'Tentar novamente' }));
     expect(await screen.findByText('Viagem para Gramado')).toBeInTheDocument();
   });
+
+  it('suppresses stale goals from previous filter when switching status fails', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const rawUrl = typeof input === 'string' ? input : input.toString();
+      const url = new URL(rawUrl, 'http://localhost');
+      if (url.pathname === '/api/auth/me') {
+        return jsonResponse({ user: thiagoUser });
+      }
+      if (url.pathname === '/api/goals') {
+        if (url.searchParams.get('status') === 'CONCLUIDA') {
+          return jsonResponse({ error: 'Erro ao carregar concluídas' }, 500);
+        }
+        return jsonResponse({ goals: [inProgressGoal] });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const user = userEvent.setup();
+    renderGoals();
+    expect(await screen.findByText('Viagem para Gramado')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Concluídas' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Erro ao carregar concluídas');
+    expect(
+      screen.queryByText('Viagem para Gramado'),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Tentar novamente' }),
+    ).toBeInTheDocument();
+  });
 });

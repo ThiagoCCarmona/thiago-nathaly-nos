@@ -15,7 +15,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiError, apiFetch } from '../lib/api';
 
 type StatusFilter = 'all' | GoalStatus;
@@ -94,9 +94,13 @@ export function GoalsSection() {
     Record<string, boolean>
   >({});
 
+  const loadSeqRef = useRef(0);
+
   const loadGoals = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     setLoadError(null);
     setLoading(true);
+    setGoals([]);
     try {
       const params = new URLSearchParams();
       if (statusFilter !== 'all') params.set('status', statusFilter);
@@ -105,15 +109,20 @@ export function GoalsSection() {
       const data = await apiFetch<{ goals: GoalDto[] }>(
         query ? `/api/goals?${query}` : '/api/goals',
       );
+      if (seq !== loadSeqRef.current) return;
       setGoals(data.goals);
     } catch (err) {
+      if (seq !== loadSeqRef.current) return;
+      setGoals([]);
       setLoadError(
         err instanceof ApiError
           ? err.message
           : 'Não foi possível carregar as metas agora.',
       );
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [statusFilter, categoryFilter]);
 
@@ -786,7 +795,7 @@ export function GoalsSection() {
         <div className="nos-card p-6 text-[14px] text-[var(--nos-ink-secondary)]">
           Carregando metas...
         </div>
-      ) : loadError && goals.length === 0 ? null : goals.length > 0 ? (
+      ) : loadError ? null : goals.length > 0 ? (
         <div className="flex flex-col gap-4">
           {goals.map((goal) => {
             const busy = busyGoalId === goal.id;

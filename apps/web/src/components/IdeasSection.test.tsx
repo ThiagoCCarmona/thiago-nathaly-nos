@@ -247,6 +247,9 @@ describe('IdeasSection', () => {
       .getByText('Perfume floral')
       .closest('article') as HTMLElement;
     expect(within(secretCard).getByText('Só você vê')).toBeInTheDocument();
+    expect(
+      within(secretCard).queryByRole('link', { name: /agendar/i }),
+    ).not.toBeInTheDocument();
 
     expect(fetchSpy).toHaveBeenCalledWith(
       '/api/ideas',
@@ -297,6 +300,11 @@ describe('IdeasSection', () => {
     expect(
       await within(panel).findByText('Lamen artesanal'),
     ).toBeInTheDocument();
+    const drawnCard = within(panel)
+      .getByText('Lamen artesanal')
+      .closest('div.nos-reveal-pop') as HTMLElement | null;
+    expect(drawnCard).not.toBeNull();
+    expect(drawnCard?.className).toMatch(/motion-reduce:animate-none/);
     expect(within(panel).getByText(/4 ideias/i)).toBeInTheDocument();
 
     const scheduleLink = within(panel).getByRole('link', {
@@ -592,6 +600,135 @@ describe('IdeasSection', () => {
     await screen.findByText('Piquenique no pôr do sol');
     expect(
       screen.queryByRole('link', { name: /abrir link/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('shows "Salvo na lista" when saving a Gemini gift suggestion as non-secret', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const rawUrl = typeof input === 'string' ? input : input.toString();
+      const url = new URL(rawUrl, 'http://localhost');
+      const method = init?.method ?? 'GET';
+      if (url.pathname === '/api/auth/me') {
+        return jsonResponse({ user: thiagoUser });
+      }
+      if (url.pathname === '/api/ideas' && method === 'GET') {
+        return jsonResponse({ ideas: [secretGiftIdea] });
+      }
+      if (url.pathname === '/api/ideas/generate' && method === 'POST') {
+        return jsonResponse({
+          category: 'gift',
+          suggestions: [giftSuggestion],
+          groundingSources: [],
+          regionCityUsed: null,
+        });
+      }
+      if (url.pathname === '/api/ideas' && method === 'POST') {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<
+          string,
+          unknown
+        >;
+        return jsonResponse(
+          {
+            ...secretGiftIdea,
+            id: 'idea-gemini-gift-public',
+            title: String(body.title),
+            isSecret: Boolean(body.isSecret),
+            source: 'gemini',
+          },
+          201,
+        );
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const user = userEvent.setup();
+    renderIdeas('presentes');
+    await screen.findByText('Colar com pingente de lua');
+
+    await user.click(screen.getByRole('button', { name: /gerar com ia/i }));
+    const genPanel = screen.getByRole('region', { name: /gerador gemini/i });
+    await user.click(
+      within(genPanel).getByRole('button', { name: /gerar sugestões/i }),
+    );
+    await within(genPanel).findByText('Kindle Paperwhite');
+
+    await user.click(
+      within(genPanel).getByRole('button', { name: /salvar na lista/i }),
+    );
+
+    const savedButton = await within(genPanel).findByRole('button', {
+      name: /salvo na lista/i,
+    });
+    expect(savedButton).toBeDisabled();
+    expect(
+      within(genPanel).queryByRole('button', { name: /salvar no modo secreto/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('suppresses stale items from previous filter when switching category fails', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const rawUrl = typeof input === 'string' ? input : input.toString();
+      const url = new URL(rawUrl, 'http://localhost');
+      if (url.pathname === '/api/auth/me') {
+        return jsonResponse({ user: thiagoUser });
+      }
+      if (url.pathname === '/api/ideas') {
+        if (url.searchParams.get('category') === 'food') {
+          return jsonResponse({ error: 'Erro ao carregar lugares' }, 500);
+        }
+        return jsonResponse({ ideas: [dateIdea] });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const user = userEvent.setup();
+    renderIdeas('dates');
+    expect(
+      await screen.findByText('Piquenique no pôr do sol'),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /lugares para comer/i }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Erro ao carregar lugares');
+    expect(
+      screen.queryByText('Piquenique no pôr do sol'),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Tentar novamente' }),
+    ).toBeInTheDocument();
+  });
+
+  it('keeps secret gift cards free of shared "Agendar" links while showing it on Date cards', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const rawUrl = typeof input === 'string' ? input : input.toString();
+      const url = new URL(rawUrl, 'http://localhost');
+      if (url.pathname === '/api/auth/me') {
+        return jsonResponse({ user: thiagoUser });
+      }
+      if (url.pathname === '/api/ideas') {
+        if (url.searchParams.get('category') === 'gift') {
+          return jsonResponse({ ideas: [secretGiftIdea] });
+        }
+        return jsonResponse({ ideas: [dateIdea] });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const user = userEvent.setup();
+    renderIdeas('dates');
+    const dateCard = (
+      await screen.findByText('Piquenique no pôr do sol')
+    ).closest('article') as HTMLElement;
+    expect(
+      within(dateCard).getByRole('link', { name: /agendar/i }),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /^presentes$/i }));
+    const giftCard = (
+      await screen.findByText('Colar com pingente de lua')
+    ).closest('article') as HTMLElement;
+    expect(
+      within(giftCard).queryByRole('link', { name: /agendar/i }),
     ).not.toBeInTheDocument();
   });
 });
