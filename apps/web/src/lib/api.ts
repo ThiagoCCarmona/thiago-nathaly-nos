@@ -62,3 +62,38 @@ export async function apiFetch<T>(
 
   return parsed as T;
 }
+
+export type MediaUploadScope =
+  | 'public_cover'
+  | 'post'
+  | 'timeline'
+  | 'private_avatar'
+  | 'private_frame'
+  | 'private_chat';
+
+export interface MediaUploadResponse {
+  id: string;
+  url: string;
+  mimeType: string;
+  width: number | null;
+  height: number | null;
+  sizeBytes: number;
+}
+
+/**
+ * Uploads an image file to POST /api/media/upload using multipart/form-data.
+ * The server validates magic bytes and strips EXIF/GPS metadata before persisting.
+ */
+export async function apiUploadImage(
+  file: File,
+  scope: MediaUploadScope,
+): Promise<MediaUploadResponse> {
+  const formData = new FormData();
+  formData.append('file', file);
+  formData.append('scope', scope);
+
+  return apiFetch<MediaUploadResponse>('/api/media/upload', {
+    method: 'POST',
+    body: formData,
+  });
+}

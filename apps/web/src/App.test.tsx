@@ -25,6 +25,36 @@ function mockAuthMe(user: typeof thiagoUser | null) {
         headers: { 'Content-Type': 'application/json' },
       });
     }
+    if (url === '/api/public/showcase') {
+      return new Response(
+        JSON.stringify({
+          publicCoverUrl: null,
+          publicSubtitle: null,
+          counters: [],
+          posts: [],
+          timeline: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (url === '/api/counters') {
+      return new Response(JSON.stringify({ counters: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (url.startsWith('/api/posts')) {
+      return new Response(JSON.stringify({ posts: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (url === '/api/avatars/profiles') {
+      return new Response(JSON.stringify({ profiles: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
     return new Response(null, { status: 404 });
   });
 }

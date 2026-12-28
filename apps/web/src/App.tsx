@@ -2,10 +2,10 @@ import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { AppShell } from './components/AppShell';
 import { BrandMark } from './components/BrandMark';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { HomePage } from './pages/HomePage';
 import { LoginPage } from './pages/LoginPage';
 import {
   ChatPage,
-  HomePage,
   HubPage,
   MapaPage,
   NosPage,
