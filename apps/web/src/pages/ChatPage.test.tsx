@@ -727,6 +727,15 @@ describe('ChatPage', () => {
     expect(
       screen.queryByText(/nenhuma mensagem ainda/i),
     ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /adicionar fotos/i }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole('textbox', { name: /^mensagem$/i }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole('button', { name: /enviar mensagem/i }),
+    ).toBeDisabled();
 
     await user.click(
       within(msgAlert).getByRole('button', { name: 'Tentar novamente' }),
@@ -734,6 +743,12 @@ describe('ChatPage', () => {
     expect(
       await screen.findByText('Oi amor, como foi o dia?'),
     ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /adicionar fotos/i }),
+    ).toBeEnabled();
+    expect(
+      screen.getByRole('textbox', { name: /^mensagem$/i }),
+    ).toBeEnabled();
 
     // Also verify Mídia tab suppresses empty state on error and supports retry
     await user.click(screen.getByRole('tab', { name: /mídia/i }));
@@ -816,5 +831,87 @@ describe('ChatPage', () => {
     expect(
       screen.queryByRole('button', { name: /carregar mensagens anteriores/i }),
     ).not.toBeInTheDocument();
+  });
+
+  it('does not call POST /api/chat/read after unmount when initial load or WS chat_message resolves late', async () => {
+    globalThis.WebSocket = MockWebSocket as unknown as typeof WebSocket;
+    setVisibilityState('visible');
+
+    let resolveMessages!: (res: Response) => void;
+    const deferredMessages = new Promise<Response>((resolve) => {
+      resolveMessages = resolve;
+    });
+
+    let readCalls = 0;
+    let messagesRequested = false;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+
+      if (url === '/api/auth/me') {
+        return jsonResponse({ user: thiagoUser });
+      }
+      if (url === '/api/avatars/profiles') {
+        return jsonResponse({ profiles: avatarProfiles });
+      }
+      if (url.startsWith('/api/chat/messages') && method === 'GET') {
+        messagesRequested = true;
+        return deferredMessages;
+      }
+      if (url === '/api/chat/read' && method === 'POST') {
+        readCalls += 1;
+        return jsonResponse({
+          readAt: '2026-12-28T18:10:00.000Z',
+          updatedCount: 1,
+        });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const { rerender } = renderChatPage(true);
+
+    await waitFor(() => {
+      expect(messagesRequested).toBe(true);
+      expect(MockWebSocket.instances).toHaveLength(1);
+    });
+    const socket = MockWebSocket.instances[0]!;
+    act(() => {
+      socket.triggerOpen();
+    });
+
+    // Navigate away while GET /api/chat/messages is still in flight
+    rerender(
+      <MemoryRouter initialEntries={['/app/nos']}>
+        <AuthProvider>
+          <RealtimeProvider>
+            <div>Outra rota</div>
+          </RealtimeProvider>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    // Late resolution of initial fetch + late WS message must NOT call POST /api/chat/read
+    await act(async () => {
+      resolveMessages(
+        jsonResponse({ messages: initialMessages, nextCursor: null }),
+      );
+      socket.emitMessage({
+        type: 'chat_message',
+        message: {
+          id: 'msg-late',
+          sender: nathalySender,
+          body: 'Chegou depois que você saiu',
+          media: [],
+          readAt: null,
+          createdAt: '2026-12-28T18:30:00.000Z',
+        },
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(readCalls).toBe(0);
+    expect(socket.sent).toContainEqual({ type: 'chat_focus', focused: false });
   });
 });

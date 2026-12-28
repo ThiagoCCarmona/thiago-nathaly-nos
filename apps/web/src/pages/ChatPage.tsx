@@ -163,6 +163,8 @@ export function ChatPage() {
   } | null>(null);
 
   // Refs for lifecycle & DOM management
+  const mountedRef = useRef(true);
+  const initialLoadSeqRef = useRef(0);
   const activeTabRef = useRef<ChatTab>(activeTab);
   const messagesLoadedRef = useRef(false);
   const sendRef = useRef(send);
@@ -207,6 +209,9 @@ export function ChatPage() {
   }, []);
 
   const markReadSilently = useCallback(() => {
+    if (!mountedRef.current) {
+      return;
+    }
     if (
       typeof document !== 'undefined' &&
       document.visibilityState === 'hidden'
@@ -221,6 +226,7 @@ export function ChatPage() {
   }, []);
 
   const loadInitialMessages = useCallback(async () => {
+    const loadSeq = ++initialLoadSeqRef.current;
     setMessagesError(null);
     setOlderError(null);
     setLoadingMessages(true);
@@ -228,12 +234,18 @@ export function ChatPage() {
       const page = await apiFetch<ChatMessagePage>(
         `/api/chat/messages?limit=${MESSAGES_PAGE_LIMIT}`,
       );
+      if (!mountedRef.current || initialLoadSeqRef.current !== loadSeq) {
+        return;
+      }
       messagesLoadedRef.current = true;
       setMessages(page.messages);
       setNextCursor(page.nextCursor);
       shouldScrollBottomRef.current = true;
       markReadSilently();
     } catch (err) {
+      if (!mountedRef.current || initialLoadSeqRef.current !== loadSeq) {
+        return;
+      }
       messagesLoadedRef.current = false;
       setMessagesError(
         err instanceof ApiError
@@ -241,7 +253,9 @@ export function ChatPage() {
           : 'Não foi possível carregar as mensagens agora.',
       );
     } finally {
-      setLoadingMessages(false);
+      if (mountedRef.current && initialLoadSeqRef.current === loadSeq) {
+        setLoadingMessages(false);
+      }
     }
   }, [markReadSilently]);
 
@@ -321,6 +335,9 @@ export function ChatPage() {
     }
 
     const handleVisibilityChange = () => {
+      if (!mountedRef.current) {
+        return;
+      }
       const visible = sendFocus();
       if (visible && messagesLoadedRef.current) {
         markReadSilently();
@@ -341,7 +358,9 @@ export function ChatPage() {
 
   // Unmount-only cleanup: release chat_focus & clear timers/typing indicator
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       clearPartnerTypingTimer();
       stopOutgoingTyping();
       sendRef.current({ type: 'chat_focus', focused: false });
@@ -351,6 +370,9 @@ export function ChatPage() {
   // WebSocket event subscriptions
   useEffect(() => {
     const unsubMessage = subscribe('chat_message', (event) => {
+      if (!mountedRef.current) {
+        return;
+      }
       const incoming = event.message;
       const isNearBottom = (() => {
         const el = messageListRef.current;
@@ -461,21 +483,26 @@ export function ChatPage() {
     setOlderError(null);
     setLoadingOlder(true);
 
-    const el = messageListRef.current;
-    if (el) {
-      prependScrollAnchorRef.current = {
-        scrollHeight: el.scrollHeight,
-        scrollTop: el.scrollTop,
-      };
-    }
-
     try {
       const page = await apiFetch<ChatMessagePage>(
         `/api/chat/messages?before=${encodeURIComponent(nextCursor)}&limit=${MESSAGES_PAGE_LIMIT}`,
       );
+      if (!mountedRef.current) {
+        return;
+      }
+      const el = messageListRef.current;
+      if (el) {
+        prependScrollAnchorRef.current = {
+          scrollHeight: el.scrollHeight,
+          scrollTop: el.scrollTop,
+        };
+      }
       setMessages((prev) => prependUniqueMessages(prev, page.messages));
       setNextCursor(page.nextCursor);
     } catch (err) {
+      if (!mountedRef.current) {
+        return;
+      }
       prependScrollAnchorRef.current = null;
       setOlderError(
         err instanceof ApiError
@@ -483,7 +510,9 @@ export function ChatPage() {
           : 'Não foi possível carregar mensagens anteriores.',
       );
     } finally {
-      setLoadingOlder(false);
+      if (mountedRef.current) {
+        setLoadingOlder(false);
+      }
     }
   }
 
@@ -537,6 +566,10 @@ export function ChatPage() {
   }
 
   async function handleSelectPhotos(event: ChangeEvent<HTMLInputElement>) {
+    if (loadingMessages || messagesError !== null) {
+      event.target.value = '';
+      return;
+    }
     const fileList = event.target.files;
     if (!fileList || fileList.length === 0) {
       return;
@@ -604,6 +637,9 @@ export function ChatPage() {
   }
 
   async function submitMessage() {
+    if (loadingMessages || messagesError !== null) {
+      return;
+    }
     const body = draft.trim();
     const mediaIds = pendingMedia.map((m) => m.id);
     if (
@@ -674,7 +710,9 @@ export function ChatPage() {
     [mediaItems],
   );
 
+  const composerDisabled = loadingMessages || messagesError !== null;
   const canSend =
+    !composerDisabled &&
     (draft.trim().length > 0 || pendingMedia.length > 0) &&
     !uploadingMedia &&
     !sending;
@@ -682,7 +720,7 @@ export function ChatPage() {
   let previousDayKey: string | null = null;
 
   return (
-    <div className="flex min-h-[calc(100dvh-184px)] flex-col gap-4 md:h-[calc(100dvh-72px)] md:min-h-[520px]">
+    <div className="flex h-[calc(100dvh-156px-max(12px,env(safe-area-inset-top))-max(12px,env(safe-area-inset-bottom)))] min-h-[320px] flex-col gap-4 md:h-[calc(100dvh-72px)] md:min-h-[520px]">
       {/* Header with partner FramedAvatar & live status */}
       <header className="flex shrink-0 items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
@@ -1060,6 +1098,11 @@ export function ChatPage() {
               type="file"
               accept="image/*"
               multiple
+              disabled={
+                composerDisabled ||
+                uploadingMedia ||
+                pendingMedia.length >= MAX_CHAT_PHOTOS
+              }
               aria-label="Selecionar fotos para o chat"
               onChange={(e) => void handleSelectPhotos(e)}
               className="hidden"
@@ -1067,7 +1110,11 @@ export function ChatPage() {
 
             <button
               type="button"
-              disabled={uploadingMedia || pendingMedia.length >= MAX_CHAT_PHOTOS}
+              disabled={
+                composerDisabled ||
+                uploadingMedia ||
+                pendingMedia.length >= MAX_CHAT_PHOTOS
+              }
               onClick={() => fileInputRef.current?.click()}
               aria-label="Adicionar fotos"
               className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] border border-[var(--nos-border-subtle)] bg-[var(--nos-elevated)] text-[var(--nos-ink-primary)] transition-colors hover:border-[rgba(255,255,255,0.22)] disabled:cursor-not-allowed disabled:opacity-45"
@@ -1088,11 +1135,12 @@ export function ChatPage() {
               aria-label="Mensagem"
               rows={1}
               maxLength={4000}
+              disabled={composerDisabled}
               value={draft}
               onChange={(e) => handleDraftChange(e.target.value)}
               onKeyDown={handleComposerKeyDown}
               placeholder="Escreva uma mensagem..."
-              className="nos-input min-h-[44px] max-h-[120px] flex-1 resize-none py-2.5 text-[16px] leading-[1.4]"
+              className="nos-input min-h-[44px] max-h-[120px] flex-1 resize-none py-2.5 text-[16px] leading-[1.4] disabled:cursor-not-allowed disabled:opacity-45"
             />
 
             <button
