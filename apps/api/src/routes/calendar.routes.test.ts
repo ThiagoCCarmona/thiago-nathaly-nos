@@ -1264,4 +1264,105 @@ describe('calendar routes', () => {
 
     await app.close();
   });
+
+  it('preserves untouched bound on partial PATCH of all-day events with BRT (-03:00) offset', async () => {
+    const updateEvent = vi.fn(async () => undefined);
+    const { app, login, connectGoogle } = await setupCalendarTestApp({
+      googleOverrides: { updateEvent },
+    });
+
+    const thiagoCookie = await login('thiago', 'thiago-strong-password');
+    await connectGoogle('thiago', thiagoCookie, 'code-thiago');
+
+    const createRes = await app.inject({
+      method: 'POST',
+      url: '/api/calendar/events',
+      headers: { cookie: thiagoCookie },
+      payload: {
+        title: 'Ceia',
+        startsAt: '2026-12-24T00:00:00-03:00',
+        endsAt: '2026-12-25T00:00:00-03:00',
+        allDay: true,
+      },
+    });
+    expect(createRes.statusCode).toBe(201);
+    const created = createRes.json<{ event: CoupleEventDto }>().event;
+    expect(created.startsAt).toBe('2026-12-24T00:00:00.000Z');
+    expect(created.endsAt).toBe('2026-12-25T00:00:00.000Z');
+
+    // 1. Patch ONLY endsAt in BRT -> keeps startsAt on 2026-12-24, extends endsAt to 2026-12-26
+    const patchEndRes = await app.inject({
+      method: 'PATCH',
+      url: `/api/calendar/events/${created.id}`,
+      headers: { cookie: thiagoCookie },
+      payload: { endsAt: '2026-12-25T23:59:59-03:00' },
+    });
+    expect(patchEndRes.statusCode).toBe(200);
+    const afterEndPatch = patchEndRes.json<{ event: CoupleEventDto }>().event;
+    expect(afterEndPatch.startsAt).toBe('2026-12-24T00:00:00.000Z');
+    expect(afterEndPatch.endsAt).toBe('2026-12-26T00:00:00.000Z');
+
+    const monthAfterEnd = await app.inject({
+      method: 'GET',
+      url: '/api/calendar/month?month=2026-12&tz=America/Sao_Paulo',
+      headers: { cookie: thiagoCookie },
+    });
+    const daysAfterEnd = monthAfterEnd.json<CalendarMonthResponseDto>().days;
+    expect(daysAfterEnd.find((d) => d.date === '2026-12-23')!.events).toEqual(
+      [],
+    );
+    expect(
+      daysAfterEnd.find((d) => d.date === '2026-12-24')!.events.map((e) => e.id),
+    ).toEqual([created.id]);
+    expect(
+      daysAfterEnd.find((d) => d.date === '2026-12-25')!.events.map((e) => e.id),
+    ).toEqual([created.id]);
+    expect(daysAfterEnd.find((d) => d.date === '2026-12-26')!.events).toEqual(
+      [],
+    );
+
+    // 2. Patch ONLY startsAt in BRT on a fresh Dec 24 event -> keeps endsAt on 2026-12-25
+    const createRes2 = await app.inject({
+      method: 'POST',
+      url: '/api/calendar/events',
+      headers: { cookie: thiagoCookie },
+      payload: {
+        title: 'Viagem',
+        startsAt: '2026-12-24T00:00:00-03:00',
+        endsAt: '2026-12-25T00:00:00-03:00',
+        allDay: true,
+      },
+    });
+    const created2 = createRes2.json<{ event: CoupleEventDto }>().event;
+
+    const patchStartRes = await app.inject({
+      method: 'PATCH',
+      url: `/api/calendar/events/${created2.id}`,
+      headers: { cookie: thiagoCookie },
+      payload: { startsAt: '2026-12-23T00:00:00-03:00' },
+    });
+    expect(patchStartRes.statusCode).toBe(200);
+    const afterStartPatch = patchStartRes.json<{ event: CoupleEventDto }>().event;
+    expect(afterStartPatch.startsAt).toBe('2026-12-23T00:00:00.000Z');
+    expect(afterStartPatch.endsAt).toBe('2026-12-25T00:00:00.000Z');
+
+    // 3. Invalid partial PATCH producing endExclusive <= startDate -> 400
+    const badPatchRes = await app.inject({
+      method: 'PATCH',
+      url: `/api/calendar/events/${created2.id}`,
+      headers: { cookie: thiagoCookie },
+      payload: { startsAt: '2026-12-25T00:00:00-03:00' },
+    });
+    expect(badPatchRes.statusCode).toBe(400);
+
+    const badEndPatchRes = await app.inject({
+      method: 'PATCH',
+      url: `/api/calendar/events/${created2.id}`,
+      headers: { cookie: thiagoCookie },
+      payload: { endsAt: '2026-12-23T00:00:00-03:00' },
+    });
+    expect(badEndPatchRes.statusCode).toBe(400);
+
+    await app.close();
+  });
 });

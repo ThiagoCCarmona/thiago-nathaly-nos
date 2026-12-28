@@ -31,6 +31,8 @@ import {
 import { decryptSecret, encryptSecret } from '../lib/crypto.js';
 import {
   DEFAULT_CALENDAR_TIMEZONE,
+  parseAllDayEndDateExclusive,
+  parseAllDayStartDate,
   resolveAllDayDateBounds,
   type GoogleCalendarClient,
   type GoogleEventPayload,
@@ -1601,11 +1603,39 @@ export function createCalendarService(
       let nextStartsAt = input.startsAt ? rawMergedStartsAt : undefined;
       let nextEndsAt = input.endsAt ? rawMergedEndsAt : undefined;
       if (nextAllDay && (input.startsAt || input.endsAt || !existing.allDay)) {
-        const { startDate, endDateExclusive } = resolveAllDayDateBounds(
-          input.startsAt ?? existing.startsAt.toISOString(),
-          input.endsAt ?? existing.endsAt.toISOString(),
-          DEFAULT_CALENDAR_TIMEZONE,
-        );
+        let startDate: string;
+        let endDateExclusive: string;
+
+        if (existing.allDay) {
+          const existingBounds = resolveAllDayDateBounds(
+            existing.startsAt.toISOString(),
+            existing.endsAt.toISOString(),
+            DEFAULT_CALENDAR_TIMEZONE,
+          );
+          startDate = input.startsAt
+            ? parseAllDayStartDate(input.startsAt, DEFAULT_CALENDAR_TIMEZONE)
+            : existingBounds.startDate;
+          endDateExclusive = input.endsAt
+            ? parseAllDayEndDateExclusive(
+                input.endsAt,
+                DEFAULT_CALENDAR_TIMEZONE,
+              )
+            : existingBounds.endDateExclusive;
+          if (endDateExclusive <= startDate) {
+            throw new CalendarValidationError(
+              'Horário de término deve ser posterior ao início',
+            );
+          }
+        } else {
+          const resolved = resolveAllDayDateBounds(
+            input.startsAt ?? existing.startsAt.toISOString(),
+            input.endsAt ?? existing.endsAt.toISOString(),
+            DEFAULT_CALENDAR_TIMEZONE,
+          );
+          startDate = resolved.startDate;
+          endDateExclusive = resolved.endDateExclusive;
+        }
+
         nextStartsAt = new Date(`${startDate}T00:00:00.000Z`);
         nextEndsAt = new Date(`${endDateExclusive}T00:00:00.000Z`);
       }

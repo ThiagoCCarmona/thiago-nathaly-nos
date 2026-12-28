@@ -145,22 +145,44 @@ function getLocalDateAndMidnight(
 function parseBoundDateAndMidnight(
   isoString: string,
   timeZone: string,
+  preserveCanonicalUtc: boolean,
 ): { date: string; isMidnight: boolean } {
   const match = ISO_OFFSET_PARTS_RE.exec(isoString);
-  if (match && match[6] !== 'Z') {
-    return {
-      date: match[1]!,
-      isMidnight: isZeroTime(match[2]!, match[3]!, match[4]!, match[5]),
-    };
+  if (match) {
+    const isZero = isZeroTime(match[2]!, match[3]!, match[4]!, match[5]);
+    const isEod = isEndOfDayTime(match[2]!, match[3]!, match[4]!);
+    if (match[6] !== 'Z' || (preserveCanonicalUtc && (isZero || isEod))) {
+      return { date: match[1]!, isMidnight: isZero };
+    }
   }
   return getLocalDateAndMidnight(isoString, timeZone);
+}
+
+/** Parses a single all-day start ISO string into a `YYYY-MM-DD` calendar date. */
+export function parseAllDayStartDate(
+  startsAtIso: string,
+  timeZone: string = DEFAULT_CALENDAR_TIMEZONE,
+): string {
+  return parseBoundDateAndMidnight(startsAtIso, timeZone, true).date;
+}
+
+/**
+ * Parses a single all-day end ISO string into an exclusive `YYYY-MM-DD` end date.
+ * Local midnight (`00:00:00`) is already exclusive; any other time advances by 1 day.
+ */
+export function parseAllDayEndDateExclusive(
+  endsAtIso: string,
+  timeZone: string = DEFAULT_CALENDAR_TIMEZONE,
+): string {
+  const bound = parseBoundDateAndMidnight(endsAtIso, timeZone, true);
+  return bound.isMidnight ? bound.date : addDaysToIsoDate(bound.date, 1);
 }
 
 /**
  * Resolves an all-day event's ISO start/end timestamps into calendar dates
  * `[startDate, endDateExclusive)`. Handles canonical UTC midnight bounds,
- * explicit non-UTC offsets (e.g. `-03:00`), and legacy UTC-converted instants
- * projected into `timeZone` (default `America/Sao_Paulo`).
+ * explicit non-UTC offsets (e.g. `-03:00`), mixed canonical-UTC + offset pairs,
+ * and legacy UTC-converted instants projected into `timeZone` (default `America/Sao_Paulo`).
  */
 export function resolveAllDayDateBounds(
   startsAtIso: string,
@@ -169,6 +191,10 @@ export function resolveAllDayDateBounds(
 ): { startDate: string; endDateExclusive: string } {
   const startMatch = ISO_OFFSET_PARTS_RE.exec(startsAtIso);
   const endMatch = ISO_OFFSET_PARTS_RE.exec(endsAtIso);
+
+  const hasNonUtcOffset =
+    Boolean(startMatch && startMatch[6] !== 'Z') ||
+    Boolean(endMatch && endMatch[6] !== 'Z');
 
   const isCanonicalUtc =
     Boolean(startMatch && endMatch) &&
@@ -183,30 +209,23 @@ export function resolveAllDayDateBounds(
     (isZeroTime(endMatch![2]!, endMatch![3]!, endMatch![4]!, endMatch![5]) ||
       isEndOfDayTime(endMatch![2]!, endMatch![3]!, endMatch![4]!));
 
-  let startDate: string;
-  let rawEndDate: string;
-  let isEndMidnight: boolean;
+  const preserveCanonicalUtc = isCanonicalUtc || hasNonUtcOffset;
+  const startBound = parseBoundDateAndMidnight(
+    startsAtIso,
+    timeZone,
+    preserveCanonicalUtc,
+  );
+  const endBound = parseBoundDateAndMidnight(
+    endsAtIso,
+    timeZone,
+    preserveCanonicalUtc,
+  );
 
-  if (isCanonicalUtc) {
-    startDate = startMatch![1]!;
-    rawEndDate = endMatch![1]!;
-    isEndMidnight = isZeroTime(
-      endMatch![2]!,
-      endMatch![3]!,
-      endMatch![4]!,
-      endMatch![5],
-    );
-  } else {
-    const startBound = parseBoundDateAndMidnight(startsAtIso, timeZone);
-    const endBound = parseBoundDateAndMidnight(endsAtIso, timeZone);
-    startDate = startBound.date;
-    rawEndDate = endBound.date;
-    isEndMidnight = endBound.isMidnight;
-  }
-
+  const startDate = startBound.date;
+  const rawEndDate = endBound.date;
   const endDateExclusive =
     rawEndDate > startDate
-      ? isEndMidnight
+      ? endBound.isMidnight
         ? rawEndDate
         : addDaysToIsoDate(rawEndDate, 1)
       : addDaysToIsoDate(startDate, 1);
