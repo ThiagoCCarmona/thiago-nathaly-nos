@@ -202,6 +202,9 @@ describe('Media routes', () => {
       expect(authGet.headers['content-type']).toBe('image/webp');
       expect(authGet.headers['x-content-type-options']).toBe('nosniff');
       expect(authGet.headers['cache-control']).toBe('private, max-age=3600');
+      expect(Number(authGet.headers['content-length'])).toBe(
+        authGet.rawPayload.byteLength,
+      );
       const servedMeta = await sharp(authGet.rawPayload).metadata();
       expect(servedMeta.format).toBe('webp');
       expect(servedMeta.exif).toBeUndefined();
@@ -316,6 +319,79 @@ describe('Media routes', () => {
         url: `/api/media/${randomUUID()}`,
       });
       expect(missingIdRes.statusCode).toBe(404);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('serves live file size as Content-Length from opened FileHandle and returns 404 when backing file disappears', async () => {
+    const { app, authCookie, mediaRepo } = await setupApp();
+    try {
+      const png = await sharp({
+        create: { width: 24, height: 24, channels: 3, background: { r: 20, g: 30, b: 40 } },
+      })
+        .png()
+        .toBuffer();
+      const { payload, contentType } = buildMultipartPayload({
+        boundary: '----nos-test-stat',
+        fields: [{ name: 'scope', value: 'private_avatar' }],
+        file: { filename: 'stat.png', contentType: 'image/png', data: png },
+      });
+
+      const uploadRes = await app.inject({
+        method: 'POST',
+        url: '/api/media/upload',
+        headers: { 'content-type': contentType, cookie: authCookie },
+        payload,
+      });
+      expect(uploadRes.statusCode).toBe(201);
+      const { id, url, sizeBytes } = uploadRes.json() as {
+        id: string;
+        url: string;
+        sizeBytes: number;
+      };
+
+      const existing = await mediaRepo.findMediaById(id);
+      if (!existing) {
+        throw new Error('Expected uploaded media record');
+      }
+      await mediaRepo.createMedia({
+        id: existing.id,
+        storagePath: existing.storagePath,
+        mimeType: existing.mimeType,
+        width: existing.width,
+        height: existing.height,
+        sizeBytes: 123456,
+        ownerUserId: existing.ownerUserId,
+        visibilityScope: existing.visibilityScope,
+      });
+
+      const getRes = await app.inject({
+        method: 'GET',
+        url,
+        headers: { cookie: authCookie },
+      });
+      expect(getRes.statusCode).toBe(200);
+      expect(Number(getRes.headers['content-length'])).toBe(sizeBytes);
+      expect(getRes.rawPayload.byteLength).toBe(sizeBytes);
+
+      await mediaRepo.createMedia({
+        id: existing.id,
+        storagePath: 'nonexistent-file.webp',
+        mimeType: existing.mimeType,
+        width: existing.width,
+        height: existing.height,
+        sizeBytes,
+        ownerUserId: existing.ownerUserId,
+        visibilityScope: existing.visibilityScope,
+      });
+      const goneRes = await app.inject({
+        method: 'GET',
+        url,
+        headers: { cookie: authCookie },
+      });
+      expect(goneRes.statusCode).toBe(404);
+      expect(goneRes.headers['x-content-type-options']).toBe('nosniff');
     } finally {
       await app.close();
     }

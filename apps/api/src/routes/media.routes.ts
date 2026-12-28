@@ -1,4 +1,4 @@
-import { createReadStream } from 'node:fs';
+import type { ReadStream } from 'node:fs';
 import multipart from '@fastify/multipart';
 import type { FastifyInstance } from 'fastify';
 import { requireAuth, resolveAuth } from '../plugins/auth.plugin.js';
@@ -148,15 +148,19 @@ export async function mediaRoutes(
         return reply.code(404).send({ error: 'Mídia não encontrada' });
       }
 
-      reply.header(
-        'Cache-Control',
-        result.isPublicCache ? 'public, max-age=300' : 'private, max-age=3600',
-      );
-      reply.header('Content-Length', result.record.sizeBytes);
-      return reply
-        .code(200)
-        .type(result.record.mimeType)
-        .send(createReadStream(result.absolutePath));
+      let stream: ReadStream;
+      try {
+        reply.header(
+          'Cache-Control',
+          result.isPublicCache ? 'public, max-age=300' : 'private, max-age=3600',
+        );
+        reply.header('Content-Length', result.size);
+        stream = result.fileHandle.createReadStream();
+      } catch (err: unknown) {
+        await result.fileHandle.close().catch(() => {});
+        throw err;
+      }
+      return reply.code(200).type(result.record.mimeType).send(stream);
     },
   );
 }

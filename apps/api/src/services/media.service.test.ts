@@ -7,9 +7,12 @@ import sharp from 'sharp';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   createMediaService,
+  createPgMediaRepository,
   MAX_MEDIA_BYTES,
   MediaValidationError,
 } from './media.service.js';
+import type { AppDatabase } from '../db/client.js';
+import type { MediaVisibilityScope } from '../db/schema.js';
 import { createInMemoryMediaRepository } from './media.test-helpers.js';
 
 const tempDirs: string[] = [];
@@ -310,7 +313,12 @@ describe('MediaService', () => {
     const authAvatar = await service.resolveMediaForRead(avatar.id, viewerUser);
     expect('denied' in authAvatar).toBe(false);
     if (!('denied' in authAvatar)) {
-      expect(authAvatar.isPublicCache).toBe(false);
+      try {
+        expect(authAvatar.isPublicCache).toBe(false);
+        expect(authAvatar.size).toBe(avatar.sizeBytes);
+      } finally {
+        await authAvatar.fileHandle.close();
+      }
     }
 
     // Post scope uses setPublicLink: denied when false/unlinked, allowed when true, revoked when flipped back
@@ -321,7 +329,12 @@ describe('MediaService', () => {
     const publicPost = await service.resolveMediaForRead(postMedia.id, null);
     expect('denied' in publicPost).toBe(false);
     if (!('denied' in publicPost)) {
-      expect(publicPost.isPublicCache).toBe(true);
+      try {
+        expect(publicPost.isPublicCache).toBe(true);
+        expect(publicPost.size).toBe(postMedia.sizeBytes);
+      } finally {
+        await publicPost.fileHandle.close();
+      }
     }
     repo.setPublicLink(postMedia.id, false);
     expect(await service.resolveMediaForRead(postMedia.id, null)).toEqual({
@@ -336,7 +349,12 @@ describe('MediaService', () => {
     const publicTimeline = await service.resolveMediaForRead(timelineMedia.id, null);
     expect('denied' in publicTimeline).toBe(false);
     if (!('denied' in publicTimeline)) {
-      expect(publicTimeline.isPublicCache).toBe(true);
+      try {
+        expect(publicTimeline.isPublicCache).toBe(true);
+        expect(publicTimeline.size).toBe(timelineMedia.sizeBytes);
+      } finally {
+        await publicTimeline.fileHandle.close();
+      }
     }
     livePublicIds.delete(timelineMedia.id);
     expect(await service.resolveMediaForRead(timelineMedia.id, null)).toEqual({
@@ -402,5 +420,64 @@ describe('MediaService', () => {
     // Safe no-op for invalid or already deleted IDs
     await expect(service.deleteMediaFile('not-a-uuid')).resolves.toBeUndefined();
     await expect(service.deleteMediaFile(uploaded.id)).resolves.toBeUndefined();
+  });
+
+  it('createPgMediaRepository.isMediaPubliclyAccessible fails closed for unknown scopes without querying db', async () => {
+    let selectCalled = false;
+    const stubDb = {
+      select() {
+        selectCalled = true;
+        throw new Error('Unexpected DB query for unknown scope');
+      },
+    } as unknown as AppDatabase;
+
+    const pgRepo = createPgMediaRepository(stubDb);
+    const allowed = await pgRepo.isMediaPubliclyAccessible(
+      randomUUID(),
+      'future_unrecognized_scope' as MediaVisibilityScope,
+    );
+    expect(allowed).toBe(false);
+    expect(selectCalled).toBe(false);
+  });
+
+  it('returns live FileHandle stat size instead of stale DB sizeBytes', async () => {
+    const uploadDir = createTempUploadDir();
+    const repo = createInMemoryMediaRepository();
+    const service = createMediaService(repo, { uploadDir });
+
+    const png = await sharp({
+      create: { width: 16, height: 16, channels: 3, background: { r: 1, g: 2, b: 3 } },
+    })
+      .png()
+      .toBuffer();
+    const uploaded = await service.uploadImage({
+      buffer: png,
+      declaredMime: 'image/png',
+      scope: 'post',
+      ownerUserId: viewerUser.id,
+    });
+
+    // Replace record with stale sizeBytes to verify resolveMediaForRead stats the opened fd
+    await repo.createMedia({
+      id: uploaded.id,
+      storagePath: uploaded.storagePath,
+      mimeType: uploaded.mimeType,
+      width: uploaded.width,
+      height: uploaded.height,
+      sizeBytes: 999999,
+      ownerUserId: uploaded.ownerUserId,
+      visibilityScope: uploaded.visibilityScope,
+    });
+
+    const resolved = await service.resolveMediaForRead(uploaded.id, viewerUser);
+    expect('denied' in resolved).toBe(false);
+    if (!('denied' in resolved)) {
+      try {
+        expect(resolved.size).toBe(uploaded.sizeBytes);
+        expect(resolved.size).not.toBe(999999);
+      } finally {
+        await resolved.fileHandle.close();
+      }
+    }
   });
 });

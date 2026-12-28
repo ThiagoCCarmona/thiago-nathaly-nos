@@ -1,5 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { access, mkdir, rename, unlink, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  open,
+  rename,
+  unlink,
+  writeFile,
+  type FileHandle,
+} from 'node:fs/promises';
 import path from 'node:path';
 import type { AuthUser } from '@nos/shared';
 import { and, eq } from 'drizzle-orm';
@@ -89,7 +96,13 @@ export interface MediaRepository {
 }
 
 export type ResolveMediaReadResult =
-  | { record: MediaRecord; absolutePath: string; isPublicCache: boolean }
+  | {
+      record: MediaRecord;
+      absolutePath: string;
+      fileHandle: FileHandle;
+      size: number;
+      isPublicCache: boolean;
+    }
   | { denied: 401 | 404 };
 
 export interface MediaService {
@@ -108,6 +121,19 @@ export interface MediaService {
 
 export interface MediaServiceOptions {
   uploadDir: string;
+}
+
+function isMissingOrUnreadableFileError(err: unknown): boolean {
+  if (typeof err !== 'object' || err === null || !('code' in err)) {
+    return false;
+  }
+  const code = (err as { code?: unknown }).code;
+  return (
+    code === 'ENOENT' ||
+    code === 'EACCES' ||
+    code === 'EISDIR' ||
+    code === 'ENOTDIR'
+  );
 }
 
 function resolveInsideUploadDir(uploadDir: string, storagePath: string): string {
@@ -301,21 +327,25 @@ export function createPgMediaRepository(db: AppDatabase): MediaRepository {
         return Boolean(row);
       }
 
-      const [row] = await db
-        .select({ timelineItemId: timelineMedia.timelineItemId })
-        .from(timelineMedia)
-        .innerJoin(
-          timelineItems,
-          eq(timelineMedia.timelineItemId, timelineItems.id),
-        )
-        .where(
-          and(
-            eq(timelineMedia.mediaId, mediaId),
-            eq(timelineItems.isPublic, true),
-          ),
-        )
-        .limit(1);
-      return Boolean(row);
+      if (scope === 'timeline') {
+        const [row] = await db
+          .select({ timelineItemId: timelineMedia.timelineItemId })
+          .from(timelineMedia)
+          .innerJoin(
+            timelineItems,
+            eq(timelineMedia.timelineItemId, timelineItems.id),
+          )
+          .where(
+            and(
+              eq(timelineMedia.mediaId, mediaId),
+              eq(timelineItems.isPublic, true),
+            ),
+          )
+          .limit(1);
+        return Boolean(row);
+      }
+
+      return false;
     },
   };
 }
@@ -415,13 +445,33 @@ export function createMediaService(
         return { denied: 404 };
       }
 
+      let fileHandle: FileHandle;
       try {
-        await access(absolutePath);
-      } catch {
-        return { denied: 404 };
+        fileHandle = await open(absolutePath, 'r');
+      } catch (err: unknown) {
+        if (isMissingOrUnreadableFileError(err)) {
+          return { denied: 404 };
+        }
+        throw err;
       }
 
-      return { record, absolutePath, isPublicCache };
+      let size: number;
+      try {
+        const stats = await fileHandle.stat();
+        if (!stats.isFile()) {
+          await fileHandle.close().catch(() => {});
+          return { denied: 404 };
+        }
+        size = stats.size;
+      } catch (err: unknown) {
+        await fileHandle.close().catch(() => {});
+        if (isMissingOrUnreadableFileError(err)) {
+          return { denied: 404 };
+        }
+        throw err;
+      }
+
+      return { record, absolutePath, fileHandle, size, isPublicCache };
     },
 
     async deleteMediaFile(mediaId: string): Promise<void> {
