@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import {
   computeGoalProgress,
+  createTimelineItemSchema,
   type CreateGoalStepInput,
   type GoalCategory,
   type GoalDto,
   type GoalStatus,
   type GoalStepDto,
-  type TimelineItemDto,
   type UpdateGoalStepInput,
 } from '@nos/shared';
 import {
@@ -17,11 +17,14 @@ import {
   type GoalsRepository,
   type ListGoalsFilter,
   type PromoteGoalResult,
+  type PromoteGoalToTimelineRecordInput,
   type UpdateGoalRecordInput,
 } from './goals.service.js';
 import { isUuid } from './media.service.js';
+import type { TimelineService } from './timeline.service.js';
 
 export interface InMemoryGoalsRepositoryOptions {
+  timelineService: Pick<TimelineService, 'createTimelineItem'>;
   now?: () => Date;
 }
 
@@ -53,9 +56,8 @@ interface StoredStep {
  * locking (serialized per goal for concurrent promotion tests).
  */
 export function createInMemoryGoalsRepository(
-  options?: InMemoryGoalsRepositoryOptions,
+  options: InMemoryGoalsRepositoryOptions,
 ): GoalsRepository {
-  void options;
   const goalsById = new Map<string, StoredGoal>();
   const stepsByGoal = new Map<string, StoredStep[]>();
   const locks = new Map<string, Promise<void>>();
@@ -295,15 +297,16 @@ export function createInMemoryGoalsRepository(
     },
 
     async promoteGoalToTimeline(
-      goalId: string,
-      timestamp: Date,
-      createTimelineFn: (goal: GoalDto) => Promise<TimelineItemDto>,
+      input: PromoteGoalToTimelineRecordInput,
     ): Promise<PromoteGoalResult> {
-      if (!isUuid(goalId)) {
+      if (!isUuid(input.goalId)) {
         throw new GoalsNotFoundError();
       }
-      return withGoalLock(goalId, async () => {
-        const existing = goalsById.get(goalId);
+      if (!isUuid(input.authorId)) {
+        throw new GoalsNotFoundError('Usuário autor não encontrado');
+      }
+      return withGoalLock(input.goalId, async () => {
+        const existing = goalsById.get(input.goalId);
         if (!existing) {
           throw new GoalsNotFoundError();
         }
@@ -316,9 +319,26 @@ export function createInMemoryGoalsRepository(
           throw new GoalsConflictError();
         }
 
-        const timelineItem = await createTimelineFn(toDto(existing));
+        const eventDate = (existing.completedAt ?? input.timestamp)
+          .toISOString()
+          .slice(0, 10);
+        const validatedTimelineInput = createTimelineItemSchema.parse({
+          title: existing.title,
+          description: existing.description,
+          eventDate,
+          locationName: null,
+          lat: null,
+          lng: null,
+          mediaIds: [],
+          isPublic: input.isPublic,
+        });
+
+        const timelineItem = await options.timelineService.createTimelineItem(
+          input.authorId,
+          validatedTimelineInput,
+        );
         existing.promotedTimelineItemId = timelineItem.id;
-        existing.updatedAt = new Date(timestamp.getTime());
+        existing.updatedAt = new Date(input.timestamp.getTime());
 
         return {
           goal: toDto(existing),

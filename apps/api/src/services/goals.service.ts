@@ -1,6 +1,9 @@
 import {
   computeGoalProgress,
+  createTimelineItemSchema,
   goalDtoSchema,
+  timelineItemDtoSchema,
+  usernameSchema,
   type CreateGoalInput,
   type CreateGoalStepInput,
   type GoalCategory,
@@ -13,9 +16,8 @@ import {
 } from '@nos/shared';
 import { and, asc, desc, eq, inArray, type SQL } from 'drizzle-orm';
 import type { AppDatabase } from '../db/client.js';
-import { goals, goalSteps } from '../db/schema.js';
+import { goals, goalSteps, timelineItems, users } from '../db/schema.js';
 import { isUuid } from './media.service.js';
-import type { TimelineService } from './timeline.service.js';
 
 /** Raised when a goal request fails domain validation (HTTP 400). */
 export class GoalsValidationError extends Error {
@@ -78,6 +80,13 @@ export interface PromoteGoalResult {
   timelineItem: TimelineItemDto;
 }
 
+export interface PromoteGoalToTimelineRecordInput {
+  goalId: string;
+  authorId: string;
+  isPublic: boolean;
+  timestamp: Date;
+}
+
 export interface GoalsRepository {
   listGoals(filter: ListGoalsFilter): Promise<GoalDto[]>;
   createGoal(input: CreateGoalRecordInput): Promise<GoalDto>;
@@ -103,17 +112,11 @@ export interface GoalsRepository {
     timestamp: Date,
   ): Promise<GoalDto | null>;
   promoteGoalToTimeline(
-    goalId: string,
-    timestamp: Date,
-    createTimelineFn: (goal: GoalDto) => Promise<TimelineItemDto>,
+    input: PromoteGoalToTimelineRecordInput,
   ): Promise<PromoteGoalResult>;
 }
 
 export interface GoalsServiceDependencies {
-  timelineService: Pick<
-    TimelineService,
-    'createTimelineItem' | 'deleteTimelineItem'
-  >;
   now?: () => Date;
 }
 
@@ -539,19 +542,20 @@ export function createPgGoalsRepository(db: AppDatabase): GoalsRepository {
     },
 
     async promoteGoalToTimeline(
-      goalId: string,
-      timestamp: Date,
-      createTimelineFn: (goal: GoalDto) => Promise<TimelineItemDto>,
+      input: PromoteGoalToTimelineRecordInput,
     ): Promise<PromoteGoalResult> {
-      if (!isUuid(goalId)) {
+      if (!isUuid(input.goalId)) {
         throw new GoalsNotFoundError();
+      }
+      if (!isUuid(input.authorId)) {
+        throw new GoalsNotFoundError('Usuário autor não encontrado');
       }
 
       return db.transaction(async (tx) => {
         const [locked] = await tx
           .select(goalSelectColumns)
           .from(goals)
-          .where(eq(goals.id, goalId))
+          .where(eq(goals.id, input.goalId))
           .for('update');
 
         if (!locked) {
@@ -566,20 +570,83 @@ export function createPgGoalsRepository(db: AppDatabase): GoalsRepository {
           throw new GoalsConflictError();
         }
 
+        const [author] = await tx
+          .select({
+            id: users.id,
+            username: users.username,
+            displayName: users.displayName,
+          })
+          .from(users)
+          .where(eq(users.id, input.authorId))
+          .limit(1);
+
+        if (!author) {
+          throw new GoalsNotFoundError('Usuário autor não encontrado');
+        }
+
+        const parsedUsername = usernameSchema.safeParse(author.username);
+        if (!parsedUsername.success) {
+          throw new Error(
+            `Invalid couple username in goal promotion: ${author.username}`,
+          );
+        }
+
         const steps = await tx
           .select(stepSelectColumns)
           .from(goalSteps)
           .where(eq(goalSteps.goalId, locked.id))
           .orderBy(asc(goalSteps.sortOrder), asc(goalSteps.id));
 
-        const currentDto = toGoalDto(locked, steps);
-        const timelineItem = await createTimelineFn(currentDto);
+        const eventDate = (
+          locked.completedAt ?? input.timestamp
+        )
+          .toISOString()
+          .slice(0, 10);
+
+        const validatedTimelineInput = createTimelineItemSchema.parse({
+          title: locked.title,
+          description: locked.description,
+          eventDate,
+          locationName: null,
+          lat: null,
+          lng: null,
+          mediaIds: [],
+          isPublic: input.isPublic,
+        });
+
+        const [insertedItem] = await tx
+          .insert(timelineItems)
+          .values({
+            authorId: author.id,
+            title: validatedTimelineInput.title,
+            description: validatedTimelineInput.description ?? null,
+            eventDate: validatedTimelineInput.eventDate,
+            locationName: null,
+            lat: null,
+            lng: null,
+            isPublic: validatedTimelineInput.isPublic,
+          })
+          .returning({
+            id: timelineItems.id,
+            title: timelineItems.title,
+            description: timelineItems.description,
+            eventDate: timelineItems.eventDate,
+            locationName: timelineItems.locationName,
+            lat: timelineItems.lat,
+            lng: timelineItems.lng,
+            isPublic: timelineItems.isPublic,
+            createdAt: timelineItems.createdAt,
+          });
+
+        if (!insertedItem) {
+          throw new Error('Failed to create timeline item from goal');
+        }
 
         const [updated] = await tx
           .update(goals)
           .set({
-            promotedTimelineItemId: timelineItem.id,
-            updatedAt: timestamp,
+            promotedTimelineItemId: insertedItem.id,
+            updatedAt: input.timestamp,
           })
           .where(eq(goals.id, locked.id))
           .returning(goalSelectColumns);
@@ -587,6 +654,24 @@ export function createPgGoalsRepository(db: AppDatabase): GoalsRepository {
         if (!updated) {
           throw new Error('Failed to link promoted timeline item to goal');
         }
+
+        const timelineItem = timelineItemDtoSchema.parse({
+          id: insertedItem.id,
+          author: {
+            id: author.id,
+            username: parsedUsername.data,
+            displayName: author.displayName,
+          },
+          title: insertedItem.title,
+          description: insertedItem.description,
+          eventDate: insertedItem.eventDate,
+          locationName: insertedItem.locationName,
+          lat: insertedItem.lat,
+          lng: insertedItem.lng,
+          media: [],
+          isPublic: insertedItem.isPublic,
+          createdAt: insertedItem.createdAt.toISOString(),
+        });
 
         return {
           goal: toGoalDto(updated, steps),
@@ -603,9 +688,9 @@ export function createPgGoalsRepository(db: AppDatabase): GoalsRepository {
  */
 export function createGoalsService(
   repo: GoalsRepository,
-  deps: GoalsServiceDependencies,
+  deps?: GoalsServiceDependencies,
 ): GoalsService {
-  const now = deps.now ?? (() => new Date());
+  const now = deps?.now ?? (() => new Date());
 
   return {
     async listGoals(filter: ListGoalsFilter): Promise<GoalDto[]> {
@@ -698,44 +783,12 @@ export function createGoalsService(
         throw new GoalsNotFoundError();
       }
 
-      const timestamp = new Date(now().getTime());
-      const isPublic = options?.isPublic ?? false;
-      let createdItemId: string | null = null;
-
-      try {
-        return await repo.promoteGoalToTimeline(
-          goalId,
-          timestamp,
-          async (goal) => {
-            const eventDate = (goal.completedAt ?? timestamp.toISOString()).slice(
-              0,
-              10,
-            );
-            const timelineItem = await deps.timelineService.createTimelineItem(
-              actorId,
-              {
-                title: goal.title,
-                description: goal.description,
-                eventDate,
-                locationName: null,
-                lat: null,
-                lng: null,
-                mediaIds: [],
-                isPublic,
-              },
-            );
-            createdItemId = timelineItem.id;
-            return timelineItem;
-          },
-        );
-      } catch (err: unknown) {
-        if (createdItemId) {
-          await deps.timelineService
-            .deleteTimelineItem(createdItemId)
-            .catch(() => {});
-        }
-        throw err;
-      }
+      return repo.promoteGoalToTimeline({
+        goalId,
+        authorId: actorId,
+        isPublic: options?.isPublic ?? false,
+        timestamp: new Date(now().getTime()),
+      });
     },
   };
 }

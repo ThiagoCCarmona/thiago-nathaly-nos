@@ -12,7 +12,9 @@ import {
   SESSION_COOKIE_NAME,
 } from '../services/auth.service.js';
 import { createInMemoryAuthRepository } from '../services/auth.test-helpers.js';
-import { createGoalsService } from '../services/goals.service.js';
+import { createGoalsService, createPgGoalsRepository } from '../services/goals.service.js';
+import type { AppDatabase } from '../db/client.js';
+import { goals, timelineItems } from '../db/schema.js';
 import { createInMemoryGoalsRepository } from '../services/goals.test-helpers.js';
 import { createInMemoryMediaRepository } from '../services/media.test-helpers.js';
 import { createTimelineService } from '../services/timeline.service.js';
@@ -56,11 +58,11 @@ async function setupGoalsApp() {
   });
   const timelineService = createTimelineService(timelineRepo, mediaRepo);
 
-  const goalsRepo = createInMemoryGoalsRepository({ now });
-  const goalsService = createGoalsService(goalsRepo, {
+  const goalsRepo = createInMemoryGoalsRepository({
     timelineService,
     now,
   });
+  const goalsService = createGoalsService(goalsRepo, { now });
 
   const app = buildApp({
     env,
@@ -494,5 +496,183 @@ describe('goalsRoutes', () => {
     expect(await timelineService.listTimeline()).toHaveLength(1);
 
     await app.close();
+  });
+
+  it('executes createPgGoalsRepository.promoteGoalToTimeline atomically inside a single tx connection', async () => {
+    const goalId = '11111111-1111-4111-8111-111111111111';
+    const authorId = '22222222-2222-4222-8222-222222222222';
+    const timelineItemId = '33333333-3333-4333-8333-333333333333';
+    const completedAt = new Date('2026-12-20T21:00:00.000Z');
+    const now = new Date('2026-12-28T12:00:00.000Z');
+
+    const ops: string[] = [];
+    const buildTx = (failUpdate: boolean) => {
+      let selectCount = 0;
+      return {
+        select: () => ({
+          from: () => {
+            selectCount += 1;
+            const call = selectCount;
+            if (call === 1) {
+              ops.push('select:goals:for-update');
+              return {
+                where: () => ({
+                  for: async (mode: string) => {
+                    expect(mode).toBe('update');
+                    return [
+                      {
+                        id: goalId,
+                        title: 'Morar juntos',
+                        description: 'Primeiro apê',
+                        category: 'casa',
+                        targetDate: null,
+                        status: 'CONCLUIDA',
+                        manualProgress: 100,
+                        promotedTimelineItemId: null,
+                        completedAt,
+                        createdByUserId: authorId,
+                        createdAt: completedAt,
+                        updatedAt: completedAt,
+                      },
+                    ];
+                  },
+                }),
+              };
+            }
+            if (call === 2) {
+              ops.push('select:users');
+              return {
+                where: () => ({
+                  limit: async () => [
+                    {
+                      id: authorId,
+                      username: 'thiago',
+                      displayName: 'Thiago',
+                    },
+                  ],
+                }),
+              };
+            }
+            ops.push('select:goal_steps');
+            return {
+              where: () => ({
+                orderBy: async () => [],
+              }),
+            };
+          },
+        }),
+        insert: (table: unknown) => {
+          expect(table).toBe(timelineItems);
+          ops.push('insert:timeline_items');
+          return {
+            values: (values: Record<string, unknown>) => ({
+              returning: async () => [
+                {
+                  id: timelineItemId,
+                  title: values.title,
+                  description: values.description,
+                  eventDate: values.eventDate,
+                  locationName: null,
+                  lat: null,
+                  lng: null,
+                  isPublic: values.isPublic,
+                  createdAt: now,
+                },
+              ],
+            }),
+          };
+        },
+        update: (table: unknown) => {
+          expect(table).toBe(goals);
+          ops.push('update:goals');
+          return {
+            set: (patch: Record<string, unknown>) => {
+              expect(patch.promotedTimelineItemId).toBe(timelineItemId);
+              return {
+                where: () => ({
+                  returning: async () => {
+                    if (failUpdate) {
+                      throw new Error('simulated update failure');
+                    }
+                    return [
+                      {
+                        id: goalId,
+                        title: 'Morar juntos',
+                        description: 'Primeiro apê',
+                        category: 'casa',
+                        targetDate: null,
+                        status: 'CONCLUIDA',
+                        manualProgress: 100,
+                        promotedTimelineItemId: timelineItemId,
+                        completedAt,
+                        createdByUserId: authorId,
+                        createdAt: completedAt,
+                        updatedAt: now,
+                      },
+                    ];
+                  },
+                }),
+              };
+            },
+          };
+        },
+      };
+    };
+
+    // Happy path: single transaction performs all reads + both writes sequentially
+    let txCalls = 0;
+    const fakeDbOk = {
+      transaction: async (fn: (tx: unknown) => Promise<unknown>) => {
+        txCalls += 1;
+        return fn(buildTx(false));
+      },
+    } as unknown as AppDatabase;
+
+    const okRepo = createPgGoalsRepository(fakeDbOk);
+    const result = await okRepo.promoteGoalToTimeline({
+      goalId,
+      authorId,
+      isPublic: true,
+      timestamp: now,
+    });
+    expect(txCalls).toBe(1);
+    expect(ops).toEqual([
+      'select:goals:for-update',
+      'select:users',
+      'select:goal_steps',
+      'insert:timeline_items',
+      'update:goals',
+    ]);
+    expect(result.goal.promotedTimelineItemId).toBe(timelineItemId);
+    expect(result.timelineItem.id).toBe(timelineItemId);
+    expect(result.timelineItem.eventDate).toBe('2026-12-20');
+    expect(result.timelineItem.author).toEqual({
+      id: authorId,
+      username: 'thiago',
+      displayName: 'Thiago',
+    });
+
+    // Failure path: update failure propagates directly so PG rolls back the insert too
+    ops.length = 0;
+    const fakeDbFail = {
+      transaction: async (fn: (tx: unknown) => Promise<unknown>) =>
+        fn(buildTx(true)),
+    } as unknown as AppDatabase;
+    const failRepo = createPgGoalsRepository(fakeDbFail);
+    await expect(
+      failRepo.promoteGoalToTimeline({
+        goalId,
+        authorId,
+        isPublic: false,
+        timestamp: now,
+      }),
+    ).rejects.toThrow('simulated update failure');
+    expect(ops).toEqual([
+      'select:goals:for-update',
+      'select:users',
+      'select:goal_steps',
+      'insert:timeline_items',
+      'update:goals',
+    ]);
   });
 });

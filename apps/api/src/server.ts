@@ -119,9 +119,7 @@ async function start(): Promise<void> {
     pushService,
     findAccessibleIdeaById: ideasService.findAccessibleIdeaById,
   });
-  const goalsService = createGoalsService(createPgGoalsRepository(db), {
-    timelineService,
-  });
+  const goalsService = createGoalsService(createPgGoalsRepository(db));
   const widgetService = createWidgetService(createPgWidgetRepository(db), {
     showcaseService,
     chatService,
