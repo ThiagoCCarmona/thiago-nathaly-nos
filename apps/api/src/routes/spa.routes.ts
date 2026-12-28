@@ -2,12 +2,18 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import fastifyStatic from '@fastify/static';
 import { APP_DOMAIN } from '@nos/shared';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
 import type { AppEnv } from '../config/env.js';
+
+export interface PublicOgMeta {
+  description?: string | null;
+  imageUrl?: string | null;
+}
 
 export interface SpaRoutesOptions {
   env: AppEnv;
   webDistDir?: string;
+  getPublicOgMeta?: () => Promise<PublicOgMeta>;
 }
 
 const OPEN_GRAPH_TAGS = [
@@ -38,6 +44,72 @@ function pathsOverlap(dirA: string, dirB: string): boolean {
   const aContainsB = relAB === '' || (!relAB.startsWith('..') && !path.isAbsolute(relAB));
   const bContainsA = relBA === '' || (!relBA.startsWith('..') && !path.isAbsolute(relBA));
   return aContainsB || bContainsA;
+}
+
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
+}
+
+function upsertOgMetaTag(
+  html: string,
+  property: 'og:description' | 'og:image',
+  content: string,
+): string {
+  const escapedContent = escapeHtmlAttr(content);
+  const tag = `<meta property="${property}" content="${escapedContent}" />`;
+  const existingPattern = new RegExp(
+    `<meta\\b(?=[^>]*\\bproperty\\s*=\\s*(?:"${property}"|'${property}'))[^>]*>`,
+    'i',
+  );
+
+  if (existingPattern.test(html)) {
+    return html.replace(existingPattern, () => tag);
+  }
+
+  const headCloseMatch = /<\/head>/i.exec(html);
+  if (!headCloseMatch) {
+    return html;
+  }
+
+  const insertAt = headCloseMatch.index;
+  return `${html.slice(0, insertAt)}    ${tag}\n  ${html.slice(insertAt)}`;
+}
+
+async function renderIndexHtml(
+  baseHtml: string,
+  getPublicOgMeta: SpaRoutesOptions['getPublicOgMeta'],
+  log: FastifyBaseLogger,
+): Promise<string> {
+  if (!getPublicOgMeta) {
+    return baseHtml;
+  }
+
+  let meta: PublicOgMeta;
+  try {
+    meta = await getPublicOgMeta();
+  } catch (err: unknown) {
+    log.warn(
+      { err },
+      'Failed to load dynamic OpenGraph metadata; falling back to base index.html',
+    );
+    return baseHtml;
+  }
+
+  let html = baseHtml;
+  const description = meta.description?.trim();
+  if (description) {
+    html = upsertOgMetaTag(html, 'og:description', description);
+  }
+  const imageUrl = meta.imageUrl?.trim();
+  if (imageUrl) {
+    html = upsertOgMetaTag(html, 'og:image', imageUrl);
+  }
+  return html;
 }
 
 function injectOpenGraphTags(html: string): string {
@@ -91,15 +163,31 @@ async function spaRoutesImpl(
   const indexHtml = injectOpenGraphTags(readFileSync(indexPath, 'utf8'));
 
   // Strictly mount ONLY webDistDir; UPLOAD_DIR is never exposed statically.
+  // Exclude index.html so explicit handlers below always inject dynamic OG tags.
   await app.register(fastifyStatic, {
     root: resolvedDistDir,
     prefix: '/',
     index: false,
     wildcard: false,
+    globIgnore: ['index.html'],
   });
 
-  app.get('/', async (_request, reply) => {
-    return reply.code(200).type('text/html; charset=utf-8').send(indexHtml);
+  app.get('/', async (request, reply) => {
+    const html = await renderIndexHtml(
+      indexHtml,
+      opts.getPublicOgMeta,
+      request.log,
+    );
+    return reply.code(200).type('text/html; charset=utf-8').send(html);
+  });
+
+  app.get('/index.html', async (request, reply) => {
+    const html = await renderIndexHtml(
+      indexHtml,
+      opts.getPublicOgMeta,
+      request.log,
+    );
+    return reply.code(200).type('text/html; charset=utf-8').send(html);
   });
 
   app.setNotFoundHandler(async (request, reply) => {
@@ -116,7 +204,12 @@ async function spaRoutesImpl(
       return reply.code(404).send({ error: 'Not Found' });
     }
 
-    return reply.code(200).type('text/html; charset=utf-8').send(indexHtml);
+    const html = await renderIndexHtml(
+      indexHtml,
+      opts.getPublicOgMeta,
+      request.log,
+    );
+    return reply.code(200).type('text/html; charset=utf-8').send(html);
   });
 }
 

@@ -1,3 +1,4 @@
+import { APP_DOMAIN } from '@nos/shared';
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { AppEnv } from './config/env.js';
 import { authPlugin } from './plugins/auth.plugin.js';
@@ -5,12 +6,14 @@ import { authRoutes } from './routes/auth.routes.js';
 import { healthRoutes } from './routes/health.routes.js';
 import { mediaRoutes } from './routes/media.routes.js';
 import { postsRoutes } from './routes/posts.routes.js';
+import { showcaseRoutes } from './routes/showcase.routes.js';
 import { spaRoutes } from './routes/spa.routes.js';
 import { timelineRoutes } from './routes/timeline.routes.js';
 import { wellKnownRoutes } from './routes/well-known.routes.js';
 import type { AuthService } from './services/auth.service.js';
 import type { MediaService } from './services/media.service.js';
 import type { PostsService } from './services/posts.service.js';
+import type { ShowcaseService } from './services/showcase.service.js';
 import type { TimelineService } from './services/timeline.service.js';
 
 export interface BuildAppOptions {
@@ -19,6 +22,7 @@ export interface BuildAppOptions {
   mediaService?: MediaService;
   postsService?: PostsService;
   timelineService?: TimelineService;
+  showcaseService?: ShowcaseService;
   checkDb: () => Promise<boolean>;
   webDistDir?: string;
   rateLimit?: {
@@ -75,10 +79,28 @@ export function buildApp(opts: BuildAppOptions): FastifyInstance {
       timelineService: opts.timelineService,
     });
   }
+  const showcaseService = opts.showcaseService;
+  if (showcaseService) {
+    app.register(showcaseRoutes, {
+      showcaseService,
+    });
+  }
   app.register(wellKnownRoutes, { env: opts.env });
+  const getPublicOgMeta = showcaseService
+    ? async () => {
+        const settings = await showcaseService.getCoupleSettings();
+        return {
+          description: settings.publicSubtitle,
+          imageUrl: settings.publicCoverMediaId
+            ? `https://${APP_DOMAIN}/api/media/${settings.publicCoverMediaId}`
+            : null,
+        };
+      }
+    : undefined;
   app.register(spaRoutes, {
     env: opts.env,
     webDistDir: opts.webDistDir,
+    getPublicOgMeta,
   });
 
   return app;
