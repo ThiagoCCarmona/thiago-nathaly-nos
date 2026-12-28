@@ -1,5 +1,10 @@
 /// <reference lib="webworker" />
-import { cleanupOutdatedCaches, precacheAndRoute } from 'workbox-precaching';
+import {
+  cleanupOutdatedCaches,
+  createHandlerBoundToURL,
+  precacheAndRoute,
+} from 'workbox-precaching';
+import { NavigationRoute, registerRoute } from 'workbox-routing';
 import { toSafeSameOriginPath } from './lib/safe-path';
 
 declare const self: ServiceWorkerGlobalScope & {
@@ -18,6 +23,11 @@ interface PushPayload {
 
 cleanupOutdatedCaches();
 precacheAndRoute(self.__WB_MANIFEST);
+registerRoute(
+  new NavigationRoute(createHandlerBoundToURL('/index.html'), {
+    denylist: [/^\/api(?:\/|$)/, /^\/\.well-known(?:\/|$)/],
+  }),
+);
 
 self.addEventListener('install', () => {
   void self.skipWaiting();
@@ -71,8 +81,15 @@ self.addEventListener('notificationclick', (event) => {
       .matchAll({ type: 'window', includeUncontrolled: true })
       .then(async (windowClients) => {
         for (const client of windowClients) {
-          if (client.url.startsWith(self.location.origin) && 'focus' in client) {
-            if ('navigate' in client) {
+          let isSameOrigin = false;
+          try {
+            isSameOrigin = new URL(client.url).origin === self.location.origin;
+          } catch {
+            isSameOrigin = false;
+          }
+
+          if (isSameOrigin && 'focus' in client) {
+            if ('navigate' in client && client.url !== targetUrl) {
               await client.navigate(targetUrl);
             }
             return client.focus();

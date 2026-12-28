@@ -56,6 +56,24 @@ describe('reset-password CLI', () => {
     ).toThrow();
   });
 
+  it('never leaks raw positional arguments such as unquoted multi-word passwords in error messages', () => {
+    let caught: unknown;
+    try {
+      parseResetPasswordArgs([
+        '--user',
+        'thiago',
+        '--password',
+        'my',
+        'super-secret-word',
+      ]);
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(Error);
+    expect((caught as Error).message).not.toContain('super-secret-word');
+  });
+
   it('updates target password and revokes only target user sessions', async () => {
     const repo = createInMemoryAuthRepository();
     const auth = createAuthService(repo);

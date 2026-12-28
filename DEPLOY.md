@@ -182,17 +182,20 @@ docker compose logs --tail=50 app
 Public registration and forgot-password routes intentionally do not exist. Reset passwords exclusively on the VPS via CLI (this also revokes all active sessions for that user):
 
 ```bash
-docker compose exec -T app npm run reset-password -- --user thiago --password "<nova_senha_min_8_chars>"
+docker compose exec -T app npm run reset-password -- --user thiago --password '<nova_senha_min_8_chars>'
 # or
-docker compose exec -T app npm run reset-password -- --user nathaly --password "<nova_senha_min_8_chars>"
+docker compose exec -T app npm run reset-password -- --user nathaly --password '<nova_senha_min_8_chars>'
 ```
+
+Use single quotes so bash does not expand `$`, backticks, or `\`. To include a literal single quote inside a single-quoted password, escape it as `'\''` (for example, `'pass'\''word'`).
 
 ### Safe Updates
 
 ```bash
 git pull --ff-only
-docker compose up -d --build
-docker compose exec -T app npm run db:migrate
+docker compose build app
+docker compose run --rm app npm run db:migrate
+docker compose up -d app
 curl -fsS https://nos.tccodes.com.br/api/health
 ```
 

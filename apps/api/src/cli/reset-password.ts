@@ -13,7 +13,7 @@ import {
 } from '../services/auth.service.js';
 
 const USAGE =
-  'Usage: npm run reset-password -- --user <thiago|nathaly> --password "<min-8-chars>"';
+  "Usage: npm run reset-password -- --user <thiago|nathaly> --password '<min-8-chars>'";
 
 function readFlagValue(
   argv: string[],
@@ -59,7 +59,12 @@ export function parseResetPasswordArgs(argv: string[]): ResetPasswordInput {
       continue;
     }
 
-    throw new Error(`Unknown or unexpected argument: ${arg}`);
+    if (/^--[a-z-]+$/i.test(arg)) {
+      throw new Error(`Unknown or unexpected argument: ${arg}`);
+    }
+    throw new Error(
+      'Unknown or unexpected positional argument. Wrap passwords containing spaces in single quotes.',
+    );
   }
 
   if (rawUser === undefined) {
