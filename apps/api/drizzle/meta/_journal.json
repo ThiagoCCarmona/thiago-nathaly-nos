@@ -8,6 +8,13 @@
       "when": 1798472406652,
       "tag": "0000_init",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1798475370923,
+      "tag": "0001_phase1_memories",
+      "breakpoints": true
     }
   ]
 }
