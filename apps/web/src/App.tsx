@@ -12,6 +12,7 @@ import { NosPage } from './pages/NosPage';
 import { NotificationsPage } from './pages/NotificationsPage';
 import { HubPage } from './pages/PrivateShellPages';
 import { PublicHomePage } from './pages/PublicHomePage';
+import { SacPage } from './pages/SacPage';
 import { ShowcaseSettingsPage } from './pages/ShowcaseSettingsPage';
 
 function RequireAuth() {
@@ -64,6 +65,7 @@ export function App() {
             <Route path="hub" element={<HubPage />} />
             <Route path="hub/avatares" element={<AvatarStudioPage />} />
             <Route path="hub/notificacoes" element={<NotificationsPage />} />
+            <Route path="hub/sac" element={<SacPage />} />
             <Route path="hub/vitrine" element={<ShowcaseSettingsPage />} />
             <Route path="*" element={<Navigate to="/app" replace />} />
           </Route>
