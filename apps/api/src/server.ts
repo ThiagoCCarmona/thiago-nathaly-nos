@@ -11,9 +11,23 @@ import {
   createPgAvatarRepository,
 } from './services/avatar.service.js';
 import {
+  createCalendarService,
+  createPgCalendarRepository,
+} from './services/calendar.service.js';
+import {
   createChatService,
   createPgChatRepository,
 } from './services/chat.service.js';
+import { createGeminiService } from './services/gemini.service.js';
+import {
+  createGoalsService,
+  createPgGoalsRepository,
+} from './services/goals.service.js';
+import { createGoogleCalendarClient } from './services/google-calendar.client.js';
+import {
+  createIdeasService,
+  createPgIdeasRepository,
+} from './services/ideas.service.js';
 import {
   createLocationService,
   createPgLocationRepository,
@@ -32,6 +46,10 @@ import {
 } from './services/push.service.js';
 import { createRealtimeHub } from './services/realtime.hub.js';
 import {
+  createPgSacRepository,
+  createSacService,
+} from './services/sac.service.js';
+import {
   createPgShowcaseRepository,
   createShowcaseService,
 } from './services/showcase.service.js';
@@ -39,6 +57,10 @@ import {
   createPgTimelineRepository,
   createTimelineService,
 } from './services/timeline.service.js';
+import {
+  createPgWidgetRepository,
+  createWidgetService,
+} from './services/widget.service.js';
 
 async function start(): Promise<void> {
   const env = loadEnv();
@@ -56,7 +78,8 @@ async function start(): Promise<void> {
     createPgTimelineRepository(db),
     mediaRepo,
   );
-  const showcaseService = createShowcaseService(createPgShowcaseRepository(db), {
+  const showcaseRepo = createPgShowcaseRepository(db);
+  const showcaseService = createShowcaseService(showcaseRepo, {
     mediaRepo,
     postsService,
     timelineService,
@@ -79,6 +102,30 @@ async function start(): Promise<void> {
     env,
     realtimeHub,
     pushService,
+  });
+  const geminiService = createGeminiService({ env });
+  const ideasService = createIdeasService(createPgIdeasRepository(db), {
+    geminiService,
+    getRegionCity: async () => (await showcaseRepo.getCoupleSettings()).regionCity,
+  });
+  const sacService = createSacService(createPgSacRepository(db), {
+    geminiService,
+    pushService,
+  });
+  const googleCalendarClient = createGoogleCalendarClient(env);
+  const calendarService = createCalendarService(createPgCalendarRepository(db), {
+    env,
+    googleClient: googleCalendarClient,
+    pushService,
+    findAccessibleIdeaById: ideasService.findAccessibleIdeaById,
+  });
+  const goalsService = createGoalsService(createPgGoalsRepository(db), {
+    timelineService,
+  });
+  const widgetService = createWidgetService(createPgWidgetRepository(db), {
+    showcaseService,
+    chatService,
+    calendarService,
   });
 
   // From apps/api/dist/server.js (or apps/api/src/server.ts), ../../web/dist resolves to apps/web/dist.
@@ -107,6 +154,11 @@ async function start(): Promise<void> {
     pushService,
     chatService,
     locationService,
+    ideasService,
+    sacService,
+    calendarService,
+    goalsService,
+    widgetService,
     checkDb,
     webDistDir,
   });

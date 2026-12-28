@@ -10,6 +10,7 @@ import {
   type ChatMessagePage,
   type ChatRepository,
   type CreateChatMessageRecordInput,
+  type LatestChatMessageRecord,
 } from './chat.service.js';
 import { isUuid, type MediaRepository } from './media.service.js';
 import type { PartnerUserSummary } from './push.service.js';
@@ -213,6 +214,21 @@ export function createInMemoryChatRepository(
       }
 
       return items;
+    },
+
+    async findLatestMessage(): Promise<LatestChatMessageRecord | null> {
+      const latest = [...messagesById.values()].sort(compareMessagesDesc)[0];
+      if (!latest) {
+        return null;
+      }
+      const sender = requireSender(latest.senderId);
+      return {
+        senderUsername: sender.username,
+        senderDisplayName: sender.displayName,
+        body: latest.body,
+        mediaCount: latest.mediaIds.length,
+        createdAt: new Date(latest.createdAt.getTime()),
+      };
     },
 
     async findOtherPartner(

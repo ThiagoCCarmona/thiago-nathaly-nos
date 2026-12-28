@@ -8,7 +8,7 @@ import {
   type CreateChatMessageInput,
   type MediaAttachment,
 } from '@nos/shared';
-import { and, asc, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import type { AppDatabase } from '../db/client.js';
 import {
@@ -49,6 +49,21 @@ export interface CreateChatMessageRecordInput {
   createdAt?: Date;
 }
 
+export interface LatestChatMessageRecord {
+  senderUsername: CoupleUsername;
+  senderDisplayName: string;
+  body: string;
+  mediaCount: number;
+  createdAt: Date;
+}
+
+export interface LatestChatMessagePreview {
+  senderUsername: CoupleUsername;
+  senderDisplayName: string;
+  preview: string;
+  createdAt: string;
+}
+
 export interface ChatRepository {
   listMessages(opts: {
     before?: string;
@@ -60,6 +75,7 @@ export interface ChatRepository {
     readAt: Date,
   ): Promise<{ readAt: string; updatedCount: number }>;
   listSharedMedia(opts: { limit: number }): Promise<ChatMediaItemDto[]>;
+  findLatestMessage(): Promise<LatestChatMessageRecord | null>;
   findOtherPartner(senderId: string): Promise<PartnerUserSummary | null>;
 }
 
@@ -88,6 +104,7 @@ export interface ChatService {
     reader: AuthUser,
   ): Promise<{ readAt: string; updatedCount: number }>;
   listSharedMedia(opts?: { limit?: number }): Promise<ChatMediaItemDto[]>;
+  getLatestMessagePreview(): Promise<LatestChatMessagePreview | null>;
 }
 
 interface JoinedChatMessageRow {
@@ -379,6 +396,38 @@ export function createPgChatRepository(db: AppDatabase): ChatRepository {
       }));
     },
 
+    async findLatestMessage(): Promise<LatestChatMessageRecord | null> {
+      const [row] = await db
+        .select({
+          id: chatMessages.id,
+          senderUsername: users.username,
+          senderDisplayName: users.displayName,
+          body: chatMessages.body,
+          createdAt: chatMessages.createdAt,
+        })
+        .from(chatMessages)
+        .innerJoin(users, eq(chatMessages.senderId, users.id))
+        .orderBy(desc(chatMessages.createdAt), desc(chatMessages.id))
+        .limit(1);
+
+      if (!row) {
+        return null;
+      }
+
+      const [mediaCountRow] = await db
+        .select({ total: count() })
+        .from(chatMessageMedia)
+        .where(eq(chatMessageMedia.messageId, row.id));
+
+      return {
+        senderUsername: parseCoupleUsername(row.senderUsername),
+        senderDisplayName: row.senderDisplayName,
+        body: row.body,
+        mediaCount: Number(mediaCountRow?.total ?? 0),
+        createdAt: row.createdAt,
+      };
+    },
+
     async findOtherPartner(
       senderId: string,
     ): Promise<PartnerUserSummary | null> {
@@ -513,6 +562,19 @@ export function createChatService(
       return repo.listSharedMedia({
         limit: clampLimit(opts?.limit, DEFAULT_MEDIA_LIMIT),
       });
+    },
+
+    async getLatestMessagePreview(): Promise<LatestChatMessagePreview | null> {
+      const latest = await repo.findLatestMessage();
+      if (!latest) {
+        return null;
+      }
+      return {
+        senderUsername: latest.senderUsername,
+        senderDisplayName: latest.senderDisplayName,
+        preview: formatChatPushPreview(latest.body, latest.mediaCount),
+        createdAt: latest.createdAt.toISOString(),
+      };
     },
   };
 }
