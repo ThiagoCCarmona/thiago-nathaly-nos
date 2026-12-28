@@ -3,6 +3,7 @@ import { AppShell } from './components/AppShell';
 import { BrandMark } from './components/BrandMark';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { RealtimeProvider } from './context/RealtimeContext';
+import { AgendaPage } from './pages/AgendaPage';
 import { AvatarStudioPage } from './pages/AvatarStudioPage';
 import { ChatPage } from './pages/ChatPage';
 import { HomePage } from './pages/HomePage';
@@ -63,6 +64,7 @@ export function App() {
             <Route path="chat" element={<ChatPage />} />
             <Route path="mapa" element={<MapaPage />} />
             <Route path="hub" element={<HubPage />} />
+            <Route path="hub/agenda" element={<AgendaPage />} />
             <Route path="hub/avatares" element={<AvatarStudioPage />} />
             <Route path="hub/notificacoes" element={<NotificationsPage />} />
             <Route path="hub/sac" element={<SacPage />} />

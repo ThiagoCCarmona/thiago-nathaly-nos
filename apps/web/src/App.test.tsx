@@ -55,6 +55,12 @@ function mockAuthMe(user: typeof thiagoUser | null) {
         headers: { 'Content-Type': 'application/json' },
       });
     }
+    if (url === '/api/widget/tokens') {
+      return new Response(JSON.stringify({ tokens: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
     if (url === '/api/notifications/presets') {
       return new Response(JSON.stringify({ presets: [] }), {
         status: 200,
@@ -151,6 +157,12 @@ describe('App routing and auth guard', () => {
             headers: { 'Content-Type': 'application/json' },
           });
         }
+        if (url === '/api/widget/tokens') {
+          return new Response(JSON.stringify({ tokens: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
         return new Response(null, { status: 404 });
       });
 
@@ -200,6 +212,12 @@ describe('App routing and auth guard', () => {
           headers: { 'Content-Type': 'application/json' },
         });
       }
+      if (url === '/api/widget/tokens') {
+        return new Response(JSON.stringify({ tokens: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
       return new Response(null, { status: 404 });
     });
 
@@ -245,6 +263,12 @@ describe('App routing and auth guard', () => {
           headers: { 'Content-Type': 'application/json' },
         });
       }
+      if (url === '/api/widget/tokens') {
+        return new Response(JSON.stringify({ tokens: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
       return new Response(null, { status: 404 });
     });
 
@@ -261,5 +285,137 @@ describe('App routing and auth guard', () => {
     expect(
       await screen.findByRole('heading', { name: /entrar/i }),
     ).toBeInTheDocument();
+  });
+
+  it('renders live Phase 3 Hub links with zero "Em breve" copy and manages Widget API tokens', async () => {
+    let tokens = [
+      {
+        id: 'tok-existing',
+        label: 'Widget Antigo',
+        lastUsedAt: null,
+        createdAt: '2026-12-01T10:00:00.000Z',
+      },
+    ];
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async (input, init) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        const method = init?.method ?? 'GET';
+        if (url === '/api/auth/me') {
+          return new Response(JSON.stringify({ user: thiagoUser }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (url === '/api/avatars/profiles') {
+          return new Response(JSON.stringify({ profiles: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (url === '/api/widget/tokens' && method === 'GET') {
+          return new Response(JSON.stringify({ tokens }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (url === '/api/widget/tokens' && method === 'POST') {
+          const payload = JSON.parse(String(init?.body ?? '{}')) as {
+            label: string;
+          };
+          const created = {
+            id: 'tok-new',
+            label: payload.label,
+            lastUsedAt: null,
+            createdAt: '2026-12-28T12:00:00.000Z',
+          };
+          tokens = [created, ...tokens];
+          return new Response(
+            JSON.stringify({
+              token: created,
+              rawToken: 'nosw_secret_raw_token_123',
+            }),
+            {
+              status: 201,
+              headers: { 'Content-Type': 'application/json' },
+            },
+          );
+        }
+        if (url === '/api/widget/tokens/tok-new' && method === 'DELETE') {
+          tokens = tokens.filter((t) => t.id !== 'tok-new');
+          return new Response(JSON.stringify({ ok: true }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return new Response(null, { status: 404 });
+      });
+
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={['/app/hub']}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    expect(
+      await screen.findByRole('heading', { name: /^hub$/i }),
+    ).toBeInTheDocument();
+
+    // Zero "Em breve" placeholders left
+    expect(screen.queryByText(/em breve/i)).not.toBeInTheDocument();
+
+    // All 5 Phase 3 module links are live
+    expect(
+      screen.getByRole('link', { name: /agenda & disponibilidade/i }),
+    ).toHaveAttribute('href', '/app/hub/agenda');
+    expect(
+      screen.getByRole('link', { name: /sac do casal/i }),
+    ).toHaveAttribute('href', '/app/hub/sac');
+    expect(
+      screen.getByRole('link', { name: /ideias & roleta/i }),
+    ).toHaveAttribute('href', '/app/nos?tab=ideias');
+    expect(
+      screen.getByRole('link', { name: /presentes & modo secreto/i }),
+    ).toHaveAttribute('href', '/app/nos?tab=ideias&sub=presentes');
+    expect(
+      screen.getByRole('link', { name: /metas do casal/i }),
+    ).toHaveAttribute('href', '/app/nos?tab=metas');
+
+    // Create Widget API token
+    expect(await screen.findByText('Widget Antigo')).toBeInTheDocument();
+    await user.type(
+      screen.getByLabelText(/nome do token/i),
+      'iPhone 17 Pro',
+    );
+    await user.click(screen.getByRole('button', { name: /gerar token/i }));
+
+    expect(
+      await screen.findByText('nosw_secret_raw_token_123'),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/não será exibido novamente/i)).toBeInTheDocument();
+
+    // Revoke token with inline confirmation
+    const createdRow = screen
+      .getAllByText('iPhone 17 Pro')
+      .map((el) => el.closest('li'))
+      .find(Boolean);
+    expect(createdRow).toBeDefined();
+    await user.click(
+      within(createdRow as HTMLElement).getByRole('button', {
+        name: /revogar/i,
+      }),
+    );
+    await user.click(
+      within(createdRow as HTMLElement).getByRole('button', {
+        name: /confirmar/i,
+      }),
+    );
+
+    expect(fetchSpy).toHaveBeenCalledWith(
+      '/api/widget/tokens/tok-new',
+      expect.objectContaining({ method: 'DELETE' }),
+    );
   });
 });

@@ -16,6 +16,7 @@ import {
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { FramedAvatar } from '../components/FramedAvatar';
+import { WidgetTokensCard } from '../components/WidgetTokensCard';
 import { useAuth } from '../context/AuthContext';
 import { ApiError, apiFetch } from '../lib/api';
 
@@ -51,36 +52,41 @@ const HUB_SETTINGS_LINKS: readonly HubActionLink[] = [
   },
 ];
 
-const HUB_MODULES = [
-  {
-    title: 'Ideias & Roleta',
-    description: 'Restaurantes, encontros e sorteio rápido.',
-    icon: Shuffle,
-    tone: 'blue' as const,
-  },
+const HUB_MODULES: readonly HubActionLink[] = [
   {
     title: 'Agenda & Disponibilidade',
     description: 'Calendário do casal e janelas livres via Google Calendar.',
+    to: '/app/hub/agenda',
     icon: CalendarDays,
-    tone: 'blue' as const,
-  },
-  {
-    title: 'Metas do Casal',
-    description: 'Planos, viagens e conquistas acompanhadas juntos.',
-    icon: Target,
-    tone: 'green' as const,
-  },
-  {
-    title: 'Desejos & Modo Secreto',
-    description: 'Presentes sugeridos e ideias visíveis só para você.',
-    icon: Gift,
-    tone: 'pink' as const,
+    tone: 'blue',
   },
   {
     title: 'SAC do Casal',
     description: 'Ouvidoria formal com protocolos numerados.',
+    to: '/app/hub/sac',
     icon: Scale,
-    tone: 'pink' as const,
+    tone: 'pink',
+  },
+  {
+    title: 'Ideias & Roleta',
+    description: 'Restaurantes, encontros e sorteio rápido.',
+    to: '/app/nos?tab=ideias',
+    icon: Shuffle,
+    tone: 'blue',
+  },
+  {
+    title: 'Presentes & Modo Secreto',
+    description: 'Presentes sugeridos e ideias visíveis só para você.',
+    to: '/app/nos?tab=ideias&sub=presentes',
+    icon: Gift,
+    tone: 'pink',
+  },
+  {
+    title: 'Metas do Casal',
+    description: 'Planos, viagens e conquistas acompanhadas juntos.',
+    to: '/app/nos?tab=metas',
+    icon: Target,
+    tone: 'green',
   },
 ];
 
@@ -242,33 +248,40 @@ export function HubPage() {
         </ul>
       </section>
 
-      <section aria-label="Módulos planejados" className="nos-card overflow-hidden">
+      <section aria-label="Módulos do casal" className="nos-card overflow-hidden">
         <ul className="m-0 list-none divide-y divide-[var(--nos-border-subtle)] p-0">
-          {HUB_MODULES.map(({ title, description, icon: Icon, tone }) => (
-            <li
-              key={title}
-              className="flex items-center gap-3.5 px-4 py-4"
-            >
-              <span
-                className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px] ${toneClasses(tone)}`}
+          {HUB_MODULES.map(({ title, description, to, icon: Icon, tone }) => (
+            <li key={to}>
+              <Link
+                to={to}
+                className="flex min-h-[68px] items-center gap-3.5 px-4 py-4 transition-colors hover:bg-[var(--nos-elevated)]"
               >
-                <Icon size={20} strokeWidth={1.75} aria-hidden="true" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className="m-0 text-[15px] font-medium leading-tight text-[var(--nos-ink-primary)]">
-                  {title}
-                </p>
-                <p className="m-0 mt-1 text-[13px] leading-[1.4] text-[var(--nos-ink-secondary)]">
-                  {description}
-                </p>
-              </div>
-              <span className="shrink-0 rounded-full border border-[var(--nos-border-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--nos-ink-secondary)]">
-                Em breve
-              </span>
+                <span
+                  className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px] ${toneClasses(tone)}`}
+                >
+                  <Icon size={20} strokeWidth={1.75} aria-hidden="true" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="m-0 text-[15px] font-semibold leading-tight text-[var(--nos-ink-primary)]">
+                    {title}
+                  </p>
+                  <p className="m-0 mt-1 text-[13px] leading-[1.4] text-[var(--nos-ink-secondary)]">
+                    {description}
+                  </p>
+                </div>
+                <ChevronRight
+                  size={18}
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                  className="shrink-0 text-[var(--nos-ink-secondary)]"
+                />
+              </Link>
             </li>
           ))}
         </ul>
       </section>
+
+      <WidgetTokensCard />
     </div>
   );
 }
