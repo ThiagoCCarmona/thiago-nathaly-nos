@@ -1,0 +1,17 @@
+node_modules
+**/node_modules
+dist
+**/dist
+dev-dist
+**/dev-dist
+.git
+.gitignore
+.env
+.env.*
+.superpowers
+.impeccable
+uploads
+docs
+coverage
+*.log
+*.tsbuildinfo
