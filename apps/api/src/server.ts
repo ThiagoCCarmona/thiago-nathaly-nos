@@ -6,11 +6,59 @@ import {
   createAuthService,
   createPgAuthRepository,
 } from './services/auth.service.js';
+import {
+  createAvatarService,
+  createPgAvatarRepository,
+} from './services/avatar.service.js';
+import {
+  createMediaService,
+  createPgMediaRepository,
+} from './services/media.service.js';
+import {
+  createPgPostsRepository,
+  createPostsService,
+} from './services/posts.service.js';
+import {
+  createPgShowcaseRepository,
+  createShowcaseService,
+} from './services/showcase.service.js';
+import {
+  createPgTimelineRepository,
+  createTimelineService,
+} from './services/timeline.service.js';
 
 async function start(): Promise<void> {
   const env = loadEnv();
   const { db, pool } = createDb(env.DATABASE_URL);
   const authService = createAuthService(createPgAuthRepository(db));
+  const mediaRepo = createPgMediaRepository(db);
+  const mediaService = createMediaService(mediaRepo, {
+    uploadDir: env.UPLOAD_DIR,
+  });
+  const postsService = createPostsService(
+    createPgPostsRepository(db),
+    mediaRepo,
+  );
+  const timelineService = createTimelineService(
+    createPgTimelineRepository(db),
+    mediaRepo,
+  );
+  const showcaseService = createShowcaseService(createPgShowcaseRepository(db), {
+    mediaRepo,
+    postsService,
+    timelineService,
+  });
+  const avatarService = createAvatarService(
+    createPgAvatarRepository(db),
+    mediaRepo,
+  );
+
+  try {
+    await avatarService.seedPresetFrames();
+  } catch (err) {
+    await pool.end().catch(() => {});
+    throw err;
+  }
 
   // From apps/api/dist/server.js (or apps/api/src/server.ts), ../../web/dist resolves to apps/web/dist.
   const webDistDir =
@@ -26,7 +74,17 @@ async function start(): Promise<void> {
     }
   };
 
-  const app = buildApp({ env, authService, checkDb, webDistDir });
+  const app = buildApp({
+    env,
+    authService,
+    mediaService,
+    postsService,
+    timelineService,
+    showcaseService,
+    avatarService,
+    checkDb,
+    webDistDir,
+  });
 
   let shuttingDown = false;
   const shutdown = async (signal: string) => {

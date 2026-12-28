@@ -3,6 +3,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import type { AppEnv } from './config/env.js';
 import { authPlugin } from './plugins/auth.plugin.js';
 import { authRoutes } from './routes/auth.routes.js';
+import { avatarRoutes } from './routes/avatar.routes.js';
 import { healthRoutes } from './routes/health.routes.js';
 import { mediaRoutes } from './routes/media.routes.js';
 import { postsRoutes } from './routes/posts.routes.js';
@@ -11,6 +12,7 @@ import { spaRoutes } from './routes/spa.routes.js';
 import { timelineRoutes } from './routes/timeline.routes.js';
 import { wellKnownRoutes } from './routes/well-known.routes.js';
 import type { AuthService } from './services/auth.service.js';
+import type { AvatarService } from './services/avatar.service.js';
 import type { MediaService } from './services/media.service.js';
 import type { PostsService } from './services/posts.service.js';
 import type { ShowcaseService } from './services/showcase.service.js';
@@ -23,6 +25,7 @@ export interface BuildAppOptions {
   postsService?: PostsService;
   timelineService?: TimelineService;
   showcaseService?: ShowcaseService;
+  avatarService?: AvatarService;
   checkDb: () => Promise<boolean>;
   webDistDir?: string;
   rateLimit?: {
@@ -83,6 +86,11 @@ export function buildApp(opts: BuildAppOptions): FastifyInstance {
   if (showcaseService) {
     app.register(showcaseRoutes, {
       showcaseService,
+    });
+  }
+  if (opts.avatarService) {
+    app.register(avatarRoutes, {
+      avatarService: opts.avatarService,
     });
   }
   app.register(wellKnownRoutes, { env: opts.env });
