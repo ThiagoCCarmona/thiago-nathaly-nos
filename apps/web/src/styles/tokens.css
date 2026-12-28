@@ -1,0 +1,32 @@
+/* Neon Suave (OLED iOS-Native) tokens — mirrors NEON_SUAVE_TOKENS in @nos/shared */
+:root {
+  --nos-canvas: #050507;
+  --nos-surface: #101015;
+  --nos-elevated: #181822;
+  --nos-border-subtle: rgba(255, 255, 255, 0.10);
+
+  --nos-pink: #FF4D94;
+  --nos-pink-text: #FF85B8;
+  --nos-blue: #38BDF8;
+  --nos-blue-text: #7DD3FC;
+  --nos-green: #34D399;
+  --nos-green-text: #6EE7B7;
+
+  --nos-ink-primary: #FAFAFC;
+  --nos-ink-secondary: #C4C6D0;
+
+  --nos-pink-soft: rgba(255, 77, 148, 0.12);
+  --nos-blue-soft: rgba(56, 189, 248, 0.12);
+  --nos-green-soft: rgba(52, 211, 153, 0.12);
+
+  --nos-font-display: 'Space Grotesk', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --nos-font-ui: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+
+  --nos-radius-card: 18px;
+  --nos-radius-sheet: 24px;
+  --nos-radius-control: 12px;
+  --nos-radius-pill: 9999px;
+
+  --nos-ease-ios: cubic-bezier(0.22, 1, 0.36, 1);
+  --nos-nav-height: 64px;
+}

@@ -1,0 +1,186 @@
+@import "tailwindcss";
+@import "./tokens.css";
+
+@theme inline {
+  --color-nos-canvas: var(--nos-canvas);
+  --color-nos-surface: var(--nos-surface);
+  --color-nos-elevated: var(--nos-elevated);
+  --color-nos-border: var(--nos-border-subtle);
+  --color-nos-pink: var(--nos-pink);
+  --color-nos-pink-text: var(--nos-pink-text);
+  --color-nos-blue: var(--nos-blue);
+  --color-nos-blue-text: var(--nos-blue-text);
+  --color-nos-green: var(--nos-green);
+  --color-nos-green-text: var(--nos-green-text);
+  --color-nos-ink-primary: var(--nos-ink-primary);
+  --color-nos-ink-secondary: var(--nos-ink-secondary);
+  --font-display: var(--nos-font-display);
+  --font-sans: var(--nos-font-ui);
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+    background-color: var(--nos-canvas);
+    color: var(--nos-ink-primary);
+    font-family: var(--nos-font-ui);
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body,
+  #root {
+    min-height: 100dvh;
+    background-color: var(--nos-canvas);
+    color: var(--nos-ink-primary);
+    margin: 0;
+  }
+
+  body {
+    overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  input,
+  textarea,
+  select {
+    font-size: 16px;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--nos-pink-text);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .tabular-nums-nos {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .font-display {
+    font-family: var(--nos-font-display);
+  }
+
+  .safe-top {
+    padding-top: max(12px, env(safe-area-inset-top));
+  }
+
+  .safe-bottom {
+    padding-bottom: max(12px, env(safe-area-inset-bottom));
+  }
+
+  .safe-x {
+    padding-left: max(16px, env(safe-area-inset-left));
+    padding-right: max(16px, env(safe-area-inset-right));
+  }
+
+  .nav-glass {
+    background-color: rgba(16, 16, 21, 0.88);
+    -webkit-backdrop-filter: blur(16px);
+    backdrop-filter: blur(16px);
+  }
+
+  .nos-card {
+    background-color: var(--nos-surface);
+    border: 1px solid var(--nos-border-subtle);
+    border-radius: var(--nos-radius-card);
+  }
+
+  .nos-btn-primary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 44px;
+    min-width: 44px;
+    padding: 10px 20px;
+    border-radius: var(--nos-radius-control);
+    background-color: var(--nos-pink);
+    color: var(--nos-canvas);
+    font-weight: 600;
+    font-size: 15px;
+    line-height: 1.2;
+    border: 0;
+    cursor: pointer;
+    transition: opacity 160ms var(--nos-ease-ios), transform 140ms var(--nos-ease-ios);
+  }
+
+  .nos-btn-primary:hover:not(:disabled) {
+    opacity: 0.92;
+  }
+
+  .nos-btn-primary:active:not(:disabled) {
+    transform: scale(0.985);
+  }
+
+  .nos-btn-primary:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .nos-btn-secondary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 44px;
+    min-width: 44px;
+    padding: 10px 18px;
+    border-radius: var(--nos-radius-control);
+    background-color: var(--nos-elevated);
+    color: var(--nos-ink-primary);
+    font-weight: 500;
+    font-size: 14px;
+    line-height: 1.2;
+    border: 1px solid var(--nos-border-subtle);
+    cursor: pointer;
+    transition: background-color 160ms var(--nos-ease-ios), border-color 160ms var(--nos-ease-ios);
+  }
+
+  .nos-btn-secondary:hover:not(:disabled) {
+    border-color: rgba(255, 255, 255, 0.20);
+  }
+
+  .nos-btn-secondary:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .nos-input {
+    width: 100%;
+    min-height: 48px;
+    padding: 12px 14px;
+    border-radius: var(--nos-radius-control);
+    background-color: var(--nos-canvas);
+    border: 1px solid var(--nos-border-subtle);
+    color: var(--nos-ink-primary);
+    font-size: 16px;
+    line-height: 1.4;
+    transition: border-color 160ms var(--nos-ease-ios);
+  }
+
+  .nos-input::placeholder {
+    color: rgba(196, 198, 208, 0.65);
+  }
+
+  .nos-input:focus {
+    border-color: var(--nos-pink-text);
+    outline: none;
+  }
+
+  .nos-input:focus-visible {
+    outline: 2px solid var(--nos-pink-text);
+    outline-offset: 1px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
