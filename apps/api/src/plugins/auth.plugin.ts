@@ -9,6 +9,9 @@ import {
 } from '../services/auth.service.js';
 
 declare module 'fastify' {
+  interface FastifyInstance {
+    authPluginState: AuthPluginOptions;
+  }
   interface FastifyRequest {
     authUser: AuthUser | null;
   }
@@ -46,11 +49,43 @@ export function clearSessionCookie(reply: FastifyReply, env: AppEnv): void {
   });
 }
 
-/** Fastify preHandler guard that rejects unauthenticated requests with 401. */
+/**
+ * Opt-in preHandler that resolves the nos_session cookie into request.authUser
+ * and refreshes the cookie on sliding renewal. Kept off global onRequest so
+ * health checks, login (before rate limiting), logout, well-known, and static
+ * routes never trigger session DB lookups.
+ */
+export async function resolveAuth(
+  request: FastifyRequest,
+  reply: FastifyReply,
+): Promise<void> {
+  request.authUser = null;
+
+  const rawToken = request.cookies[SESSION_COOKIE_NAME];
+  if (!rawToken) {
+    return;
+  }
+
+  const { authService, env } = request.server.authPluginState;
+  const session = await authService.validateSession(rawToken);
+  if (!session) {
+    return;
+  }
+
+  request.authUser = session.user;
+  if (session.renewed) {
+    setSessionCookie(reply, env, rawToken);
+  }
+}
+
+/** Fastify preHandler guard that resolves the session and rejects unauthenticated requests with 401. */
 export async function requireAuth(
   request: FastifyRequest,
   reply: FastifyReply,
 ): Promise<void> {
+  if (!request.authUser) {
+    await resolveAuth(request, reply);
+  }
   if (!request.authUser) {
     await reply.code(401).send({ error: 'Não autenticado' });
   }
@@ -61,29 +96,8 @@ async function authPluginImpl(
   opts: AuthPluginOptions,
 ): Promise<void> {
   await app.register(cookie);
+  app.decorate('authPluginState', opts);
   app.decorateRequest('authUser', null);
-
-  app.addHook('onRequest', async (request, reply) => {
-    request.authUser = null;
-
-    const rawToken = request.cookies[SESSION_COOKIE_NAME];
-    if (!rawToken) {
-      return;
-    }
-
-    const session = await opts.authService.validateSession(rawToken);
-    if (!session) {
-      return;
-    }
-
-    request.authUser = session.user;
-
-    const pathname = request.url.split('?')[0] ?? '/';
-    const isLogout = request.method === 'POST' && pathname === '/api/auth/logout';
-    if (session.renewed && !isLogout) {
-      setSessionCookie(reply, opts.env, rawToken);
-    }
-  });
 }
 
 export const authPlugin = Object.assign(authPluginImpl, {

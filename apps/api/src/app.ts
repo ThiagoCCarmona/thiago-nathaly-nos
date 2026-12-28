@@ -31,7 +31,7 @@ export function buildApp(opts: BuildAppOptions): FastifyInstance {
     trustProxy:
       opts.trustProxy ??
       (opts.env.NODE_ENV === 'production'
-        ? (_address: string, hop: number) => hop < 1
+        ? ['loopback', 'uniquelocal']
         : false),
   });
 

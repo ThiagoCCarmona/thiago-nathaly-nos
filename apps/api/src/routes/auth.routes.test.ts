@@ -165,6 +165,74 @@ describe('Auth, well-known, and SPA routes', () => {
     }
   });
 
+  it('GET /api/auth/me returns 401 for an expired session cookie after 30 days', async () => {
+    let nowMs = Date.parse('2026-01-01T00:00:00.000Z');
+    const { app } = await setupApp({ now: () => new Date(nowMs) });
+    try {
+      const loginRes = await app.inject({
+        method: 'POST',
+        url: '/api/auth/login',
+        payload: { username: 'thiago', password: 'thiago-strong-password' },
+      });
+      expect(loginRes.statusCode).toBe(200);
+      const cookie = cookiePair(extractSessionCookie(loginRes.headers['set-cookie']));
+
+      nowMs += 31 * 24 * 60 * 60 * 1000;
+      const expiredRes = await app.inject({
+        method: 'GET',
+        url: '/api/auth/me',
+        headers: { cookie },
+      });
+      expect(expiredRes.statusCode).toBe(401);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('POST /api/auth/login ignores spoofed X-Forwarded-For from non-proxy peer in production', async () => {
+    const { app } = await setupApp({
+      env: {
+        NODE_ENV: 'production',
+        DATABASE_URL: 'postgresql://nos:nos@db:5432/nos',
+        SESSION_SECRET: 's'.repeat(32),
+        ENCRYPTION_KEY: 'e'.repeat(32),
+      },
+    });
+    try {
+      for (let i = 0; i < 5; i += 1) {
+        const res = await app.inject({
+          method: 'POST',
+          url: '/api/auth/login',
+          remoteAddress: '203.0.113.50',
+          headers: { 'x-forwarded-for': `198.51.100.${i + 1}` },
+          payload: { username: 'thiago', password: 'wrong-password' },
+        });
+        expect(res.statusCode).toBe(401);
+      }
+
+      const blockedRes = await app.inject({
+        method: 'POST',
+        url: '/api/auth/login',
+        remoteAddress: '203.0.113.50',
+        headers: { 'x-forwarded-for': '198.51.100.99' },
+        payload: { username: 'thiago', password: 'wrong-password' },
+      });
+      expect(blockedRes.statusCode).toBe(429);
+
+      // Private proxy peer (e.g., Traefik on Docker network) is trusted for client IP.
+      const proxiedRes = await app.inject({
+        method: 'POST',
+        url: '/api/auth/login',
+        remoteAddress: '172.18.0.5',
+        headers: { 'x-forwarded-for': '198.51.100.200' },
+        payload: { username: 'thiago', password: 'thiago-strong-password' },
+      });
+      expect(proxiedRes.statusCode).toBe(200);
+    } finally {
+      await app.close();
+    }
+  });
+
   it('POST /api/auth/login returns identical 401 "Usuário ou senha inválidos" for unknown user and wrong password', async () => {
     const { app } = await setupApp();
     try {
