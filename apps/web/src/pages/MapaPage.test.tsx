@@ -547,6 +547,109 @@ describe('MapaPage', () => {
     expect(screen.getByText('42 m')).toBeInTheDocument();
   });
 
+  it('finishes loading, renders saved places and both partners, and preserves a WS location_update received while initial overview is pending', async () => {
+    let resolveOverview!: (response: Response) => void;
+    const overviewPromise = new Promise<Response>((resolve) => {
+      resolveOverview = resolve;
+    });
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/auth/me') {
+        return new Response(JSON.stringify({ user: thiagoUser }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url === '/api/location/overview') {
+        return overviewPromise;
+      }
+      if (url === '/api/avatars/profiles') {
+        return new Response(JSON.stringify({ profiles: avatarProfiles }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    renderMapa();
+
+    // Still loading while overview request is pending
+    expect(
+      await screen.findByText(/carregando mapa e locais salvos/i),
+    ).toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(MockWebSocket.instances).toHaveLength(1);
+    });
+
+    const socket = MockWebSocket.instances[0]!;
+    const freshIso = new Date().toISOString();
+
+    act(() => {
+      socket.triggerOpen();
+      socket.emitMessage({
+        type: 'location_update',
+        partner: {
+          userId: 'u-nathaly',
+          username: 'nathaly',
+          displayName: 'Nathaly',
+          lat: -23.5508,
+          lng: -46.6335,
+          accuracy: 6,
+          battery: 55,
+          recordedAt: freshIso,
+          sharingPaused: false,
+          insidePlaceIds: [casaPlace.id],
+          insidePlaceNames: [casaPlace.name],
+          updatedAt: freshIso,
+        },
+        distanceMeters: 35,
+      });
+    });
+
+    // Now resolve the older in-flight overview response (Nathaly still at Trabalho / 64%, distance 2,6 km)
+    await act(async () => {
+      resolveOverview(
+        new Response(JSON.stringify(makeOverview()), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+      await overviewPromise;
+    });
+
+    // 1. Loading must finish cleanly
+    await waitFor(() => {
+      expect(
+        screen.queryByText(/carregando mapa e locais salvos/i),
+      ).not.toBeInTheDocument();
+    });
+
+    // 2. Saved places and both partners render cleanly
+    expect(screen.getByText('2 / 20')).toBeInTheDocument();
+    expect(screen.getByText('Casa')).toBeInTheDocument();
+    expect(screen.getByText('Trabalho')).toBeInTheDocument();
+
+    const thiagoCard = screen.getByRole('article', {
+      name: /status de thiago/i,
+    });
+    expect(within(thiagoCard).getByText('Em Casa')).toBeInTheDocument();
+    expect(within(thiagoCard).getByText('88%')).toBeInTheDocument();
+
+    // 3. Fresher WS update for Nathaly & distance must NOT be overwritten by stale overview
+    const nathalyCard = screen.getByRole('article', {
+      name: /status de nathaly/i,
+    });
+    expect(within(nathalyCard).getByText('Em Casa')).toBeInTheDocument();
+    expect(within(nathalyCard).getByText('55%')).toBeInTheDocument();
+    expect(within(nathalyCard).queryByText('64%')).not.toBeInTheDocument();
+    expect(within(nathalyCard).queryByText('Em Trabalho')).not.toBeInTheDocument();
+    expect(screen.getByText('35 m')).toBeInTheDocument();
+    expect(screen.queryByText('2,6 km')).not.toBeInTheDocument();
+  });
+
   it('toggles sharing pause via PATCH /api/location/sharing and requests refresh via POST /api/location/request-refresh', async () => {
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')

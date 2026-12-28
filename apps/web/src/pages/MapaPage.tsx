@@ -430,6 +430,39 @@ function collectBoundsPoints(
   return points;
 }
 
+function mergeOverviewPartners(
+  current: PartnerLocationDto[],
+  incoming: PartnerLocationDto[],
+  partnerSeqs: Map<string, number>,
+  baseEventSeq: number,
+): PartnerLocationDto[] {
+  const currentByUsername = new Map<string, PartnerLocationDto>();
+  for (const item of current) {
+    currentByUsername.set(item.username, item);
+  }
+
+  const seen = new Set<string>();
+  const merged = incoming.map((partner) => {
+    seen.add(partner.username);
+    const updatedSeq = partnerSeqs.get(partner.username) ?? 0;
+    if (updatedSeq > baseEventSeq) {
+      return currentByUsername.get(partner.username) ?? partner;
+    }
+    return partner;
+  });
+
+  for (const item of current) {
+    if (
+      !seen.has(item.username) &&
+      (partnerSeqs.get(item.username) ?? 0) > baseEventSeq
+    ) {
+      merged.push(item);
+    }
+  }
+
+  return merged;
+}
+
 /* -------------------------------------------------------------------------- */
 /* Component                                                                  */
 /* -------------------------------------------------------------------------- */
@@ -474,7 +507,11 @@ export function MapaPage() {
   const hasFitInitialBoundsRef = useRef(false);
   const isPickingCoordsRef = useRef(false);
   const isMountedRef = useRef(true);
-  const locationSeqRef = useRef(0);
+  const loadSeqRef = useRef(0);
+  const resumeSeqRef = useRef(0);
+  const locationEventSeqRef = useRef(0);
+  const latestPartnerUpdateSeqRef = useRef<Map<string, number>>(new Map());
+  const latestDistanceSeqRef = useRef(0);
   const statusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -535,7 +572,9 @@ export function MapaPage() {
   }, []);
 
   const loadData = useCallback(async () => {
-    const requestSeq = ++locationSeqRef.current;
+    const requestSeq = ++loadSeqRef.current;
+    resumeSeqRef.current += 1;
+    const baseEventSeq = locationEventSeqRef.current;
     setLoading(true);
     setLoadError(null);
     setActionError(null);
@@ -548,19 +587,26 @@ export function MapaPage() {
         ).catch(() => ({ profiles: [] as PartnerAvatarProfile[] })),
       ]);
 
-      if (!isMountedRef.current) {
+      if (!isMountedRef.current || loadSeqRef.current !== requestSeq) {
         return;
       }
-      if (locationSeqRef.current === requestSeq) {
-        setPartners(overview.partners);
+      setPartners((prev) =>
+        mergeOverviewPartners(
+          prev,
+          overview.partners,
+          latestPartnerUpdateSeqRef.current,
+          baseEventSeq,
+        ),
+      );
+      if (latestDistanceSeqRef.current <= baseEventSeq) {
         setDistanceMeters(overview.distanceMeters);
-        setSavedPlaces(overview.savedPlaces);
-        setMaxSavedPlaces(overview.maxSavedPlaces || MAX_SAVED_PLACES);
       }
+      setSavedPlaces(overview.savedPlaces);
+      setMaxSavedPlaces(overview.maxSavedPlaces || MAX_SAVED_PLACES);
       setProfiles(avatarResult.profiles);
       setNowMs(Date.now());
     } catch (err) {
-      if (!isMountedRef.current || locationSeqRef.current !== requestSeq) {
+      if (!isMountedRef.current || loadSeqRef.current !== requestSeq) {
         return;
       }
       if (err instanceof ApiError) {
@@ -571,7 +617,7 @@ export function MapaPage() {
         );
       }
     } finally {
-      if (isMountedRef.current && locationSeqRef.current === requestSeq) {
+      if (isMountedRef.current && loadSeqRef.current === requestSeq) {
         setLoading(false);
       }
     }
@@ -584,7 +630,9 @@ export function MapaPage() {
   // Live WebSocket updates
   useEffect(() => {
     return subscribe('location_update', (event) => {
-      locationSeqRef.current += 1;
+      const eventSeq = ++locationEventSeqRef.current;
+      latestPartnerUpdateSeqRef.current.set(event.partner.username, eventSeq);
+      latestDistanceSeqRef.current = eventSeq;
       setPartners((prev) => {
         const index = prev.findIndex(
           (item) =>
@@ -842,8 +890,13 @@ export function MapaPage() {
       if (!isMountedRef.current) {
         return;
       }
-      const toggleSeq = ++locationSeqRef.current;
+      const baseEventSeq = ++locationEventSeqRef.current;
+      const myResumeSeq = ++resumeSeqRef.current;
+      if (user) {
+        latestPartnerUpdateSeqRef.current.set(user.username, baseEventSeq);
+      }
       if (result.sharingPaused) {
+        latestDistanceSeqRef.current = baseEventSeq;
         if (user) {
           setPartners((prev) =>
             prev.map((item) =>
@@ -879,15 +932,33 @@ export function MapaPage() {
           const overview = await apiFetch<LocationOverviewDto>(
             '/api/location/overview',
           );
-          if (isMountedRef.current && locationSeqRef.current === toggleSeq) {
-            setPartners(overview.partners);
-            setDistanceMeters(overview.distanceMeters);
+          if (isMountedRef.current && resumeSeqRef.current === myResumeSeq) {
+            const selfWasUpdatedByWs = user
+              ? (latestPartnerUpdateSeqRef.current.get(user.username) ?? 0) >
+                baseEventSeq
+              : false;
+            setPartners((prev) =>
+              mergeOverviewPartners(
+                prev,
+                overview.partners,
+                latestPartnerUpdateSeqRef.current,
+                baseEventSeq,
+              ),
+            );
+            setDistanceMeters((prev) =>
+              latestDistanceSeqRef.current <= baseEventSeq ||
+              (prev === null &&
+                !selfWasUpdatedByWs &&
+                overview.distanceMeters !== null)
+                ? overview.distanceMeters
+                : prev,
+            );
             setSavedPlaces(overview.savedPlaces);
             setMaxSavedPlaces(overview.maxSavedPlaces || MAX_SAVED_PLACES);
             setNowMs(Date.now());
           }
         } catch {
-          if (isMountedRef.current && locationSeqRef.current === toggleSeq) {
+          if (isMountedRef.current && resumeSeqRef.current === myResumeSeq) {
             setActionError(
               'Compartilhamento retomado, mas não foi possível atualizar as coordenadas agora.',
             );
