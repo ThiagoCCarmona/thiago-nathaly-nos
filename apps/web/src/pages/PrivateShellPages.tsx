@@ -7,7 +7,6 @@ import {
   Gift,
   Globe,
   LogOut,
-  MapPin,
   Scale,
   Shuffle,
   Sparkles,
@@ -93,42 +92,6 @@ function toneClasses(tone: 'pink' | 'blue' | 'green'): string {
     return 'bg-[var(--nos-green-soft)] text-[var(--nos-green-text)]';
   }
   return 'bg-[var(--nos-pink-soft)] text-[var(--nos-pink-text)]';
-}
-
-export function MapaPage() {
-  return (
-    <div className="flex flex-col gap-6">
-      <header className="flex flex-col gap-1.5">
-        <h1 className="font-display m-0 text-[28px] font-semibold leading-[1.15] tracking-[-0.02em] text-[var(--nos-ink-primary)]">
-          Mapa
-        </h1>
-        <p className="m-0 text-[14px] leading-[1.5] text-[var(--nos-ink-secondary)]">
-          Presença ao vivo via OwnTracks, lugares salvos e histórico de 7 dias.
-        </p>
-      </header>
-
-      <section className="nos-card flex flex-col items-start gap-3 p-6">
-        <span className="inline-flex h-10 w-10 items-center justify-center rounded-[12px] bg-[var(--nos-blue-soft)] text-[var(--nos-blue-text)]">
-          <MapPin size={20} strokeWidth={1.75} aria-hidden="true" />
-        </span>
-        <h2 className="font-display m-0 text-[18px] font-semibold text-[var(--nos-ink-primary)]">
-          Integração OwnTracks pronta para conectar
-        </h2>
-        <p className="m-0 text-[14px] leading-[1.5] text-[var(--nos-ink-secondary)]">
-          Suporte planejado para até 20 regiões nativas (CoreLocation no iPhone e
-          geofencing no Galaxy), com filtro de deriva GPS para avisos limpos de
-          chegada e saída.
-        </p>
-        <span className="mt-1 inline-flex items-center gap-1.5 rounded-full bg-[var(--nos-green-soft)] px-3 py-1 text-[12px] font-medium text-[var(--nos-green-text)]">
-          <span
-            aria-hidden="true"
-            className="h-1.5 w-1.5 rounded-full bg-[var(--nos-green)]"
-          />
-          Status de presença reservado
-        </span>
-      </section>
-    </div>
-  );
 }
 
 export function HubPage() {

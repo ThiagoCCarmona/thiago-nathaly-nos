@@ -7,12 +7,10 @@ import { AvatarStudioPage } from './pages/AvatarStudioPage';
 import { ChatPage } from './pages/ChatPage';
 import { HomePage } from './pages/HomePage';
 import { LoginPage } from './pages/LoginPage';
+import { MapaPage } from './pages/MapaPage';
 import { NosPage } from './pages/NosPage';
 import { NotificationsPage } from './pages/NotificationsPage';
-import {
-  HubPage,
-  MapaPage,
-} from './pages/PrivateShellPages';
+import { HubPage } from './pages/PrivateShellPages';
 import { PublicHomePage } from './pages/PublicHomePage';
 import { ShowcaseSettingsPage } from './pages/ShowcaseSettingsPage';
 
