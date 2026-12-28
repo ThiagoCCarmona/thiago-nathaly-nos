@@ -8,7 +8,6 @@ import {
   Globe,
   LogOut,
   MapPin,
-  MessageCircle,
   Scale,
   Shuffle,
   Sparkles,
@@ -94,34 +93,6 @@ function toneClasses(tone: 'pink' | 'blue' | 'green'): string {
     return 'bg-[var(--nos-green-soft)] text-[var(--nos-green-text)]';
   }
   return 'bg-[var(--nos-pink-soft)] text-[var(--nos-pink-text)]';
-}
-
-export function ChatPage() {
-  return (
-    <div className="flex flex-col gap-6">
-      <header className="flex flex-col gap-1.5">
-        <h1 className="font-display m-0 text-[28px] font-semibold leading-[1.15] tracking-[-0.02em] text-[var(--nos-ink-primary)]">
-          Chat
-        </h1>
-        <p className="m-0 text-[14px] leading-[1.5] text-[var(--nos-ink-secondary)]">
-          Conversa direta em tempo real e galeria compartilhada.
-        </p>
-      </header>
-
-      <section className="nos-card flex flex-col items-start gap-3 p-6">
-        <span className="inline-flex h-10 w-10 items-center justify-center rounded-[12px] bg-[var(--nos-pink-soft)] text-[var(--nos-pink-text)]">
-          <MessageCircle size={20} strokeWidth={1.75} aria-hidden="true" />
-        </span>
-        <h2 className="font-display m-0 text-[18px] font-semibold text-[var(--nos-ink-primary)]">
-          Canal direto aguardando ativação
-        </h2>
-        <p className="m-0 text-[14px] leading-[1.5] text-[var(--nos-ink-secondary)]">
-          O histórico de mensagens 1:1 via WebSocket, envio de imagens e avisos
-          push com link direto serão habilitados nas próximas entregas.
-        </p>
-      </section>
-    </div>
-  );
 }
 
 export function MapaPage() {

@@ -4,12 +4,12 @@ import { BrandMark } from './components/BrandMark';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { RealtimeProvider } from './context/RealtimeContext';
 import { AvatarStudioPage } from './pages/AvatarStudioPage';
+import { ChatPage } from './pages/ChatPage';
 import { HomePage } from './pages/HomePage';
 import { LoginPage } from './pages/LoginPage';
 import { NosPage } from './pages/NosPage';
 import { NotificationsPage } from './pages/NotificationsPage';
 import {
-  ChatPage,
   HubPage,
   MapaPage,
 } from './pages/PrivateShellPages';
