@@ -474,6 +474,7 @@ export function MapaPage() {
   const hasFitInitialBoundsRef = useRef(false);
   const isPickingCoordsRef = useRef(false);
   const isMountedRef = useRef(true);
+  const locationSeqRef = useRef(0);
   const statusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -534,6 +535,7 @@ export function MapaPage() {
   }, []);
 
   const loadData = useCallback(async () => {
+    const requestSeq = ++locationSeqRef.current;
     setLoading(true);
     setLoadError(null);
     setActionError(null);
@@ -549,14 +551,16 @@ export function MapaPage() {
       if (!isMountedRef.current) {
         return;
       }
-      setPartners(overview.partners);
-      setDistanceMeters(overview.distanceMeters);
-      setSavedPlaces(overview.savedPlaces);
-      setMaxSavedPlaces(overview.maxSavedPlaces || MAX_SAVED_PLACES);
+      if (locationSeqRef.current === requestSeq) {
+        setPartners(overview.partners);
+        setDistanceMeters(overview.distanceMeters);
+        setSavedPlaces(overview.savedPlaces);
+        setMaxSavedPlaces(overview.maxSavedPlaces || MAX_SAVED_PLACES);
+      }
       setProfiles(avatarResult.profiles);
       setNowMs(Date.now());
     } catch (err) {
-      if (!isMountedRef.current) {
+      if (!isMountedRef.current || locationSeqRef.current !== requestSeq) {
         return;
       }
       if (err instanceof ApiError) {
@@ -567,7 +571,7 @@ export function MapaPage() {
         );
       }
     } finally {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && locationSeqRef.current === requestSeq) {
         setLoading(false);
       }
     }
@@ -580,6 +584,7 @@ export function MapaPage() {
   // Live WebSocket updates
   useEffect(() => {
     return subscribe('location_update', (event) => {
+      locationSeqRef.current += 1;
       setPartners((prev) => {
         const index = prev.findIndex(
           (item) =>
@@ -834,20 +839,60 @@ export function MapaPage() {
           body: JSON.stringify({ sharingPaused: nextPaused }),
         },
       );
-      if (user) {
-        setPartners((prev) =>
-          prev.map((item) =>
-            item.username === user.username
-              ? { ...item, sharingPaused: result.sharingPaused }
-              : item,
-          ),
-        );
+      if (!isMountedRef.current) {
+        return;
       }
+      const toggleSeq = ++locationSeqRef.current;
       if (result.sharingPaused) {
+        if (user) {
+          setPartners((prev) =>
+            prev.map((item) =>
+              item.username === user.username
+                ? {
+                    ...item,
+                    lat: null,
+                    lng: null,
+                    accuracy: null,
+                    battery: null,
+                    sharingPaused: true,
+                    insidePlaceIds: [],
+                    insidePlaceNames: [],
+                  }
+                : item,
+            ),
+          );
+        }
         setDistanceMeters(null);
         showStatus('Compartilhamento de localização pausado.');
       } else {
+        if (user) {
+          setPartners((prev) =>
+            prev.map((item) =>
+              item.username === user.username
+                ? { ...item, sharingPaused: false }
+                : item,
+            ),
+          );
+        }
         showStatus('Compartilhamento de localização retomado.');
+        try {
+          const overview = await apiFetch<LocationOverviewDto>(
+            '/api/location/overview',
+          );
+          if (isMountedRef.current && locationSeqRef.current === toggleSeq) {
+            setPartners(overview.partners);
+            setDistanceMeters(overview.distanceMeters);
+            setSavedPlaces(overview.savedPlaces);
+            setMaxSavedPlaces(overview.maxSavedPlaces || MAX_SAVED_PLACES);
+            setNowMs(Date.now());
+          }
+        } catch {
+          if (isMountedRef.current && locationSeqRef.current === toggleSeq) {
+            setActionError(
+              'Compartilhamento retomado, mas não foi possível atualizar as coordenadas agora.',
+            );
+          }
+        }
       }
     } catch (err) {
       setActionError(
@@ -1150,7 +1195,7 @@ export function MapaPage() {
               </div>
             </div>
 
-            <div className="nos-map-shell relative">
+            <div className="nos-map-shell relative isolate z-0">
               <div
                 ref={mapContainerRef}
                 data-testid="leaflet-map-container"

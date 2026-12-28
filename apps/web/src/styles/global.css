@@ -175,6 +175,11 @@
     outline-offset: 1px;
   }
 
+  .nos-map-shell {
+    isolation: isolate;
+    z-index: 0;
+  }
+
   .nos-map-shell .leaflet-container {
     background: var(--nos-canvas);
     color: var(--nos-ink-primary);

@@ -463,6 +463,10 @@ describe('MapaPage', () => {
     );
     expect(leafletMockState.markers).toHaveLength(2);
     expect(leafletMockState.circles).toHaveLength(2);
+    const mapShell = screen
+      .getByTestId('leaflet-map-container')
+      .closest('.nos-map-shell');
+    expect(mapShell).toHaveClass('isolate', 'z-0');
 
     // Requested both overview and avatar profiles
     expect(fetchSpy).toHaveBeenCalledWith(
@@ -610,6 +614,12 @@ describe('MapaPage', () => {
     expect(
       within(thiagoCard).getByText(/compartilhamento pausado/i),
     ).toBeInTheDocument();
+    expect(within(thiagoCard).queryByText('Em Casa')).not.toBeInTheDocument();
+    expect(within(thiagoCard).queryByText('88%')).not.toBeInTheDocument();
+    expect(within(thiagoCard).queryByText('±12 m')).not.toBeInTheDocument();
+    expect(screen.queryByText('2,6 km')).not.toBeInTheDocument();
+    expect(screen.getByText('Indisponível')).toBeInTheDocument();
+    expect(leafletMockState.layerGroups[1]?.getLayers()).toHaveLength(1);
 
     const refreshBtn = screen.getByRole('button', {
       name: /pedir atualização/i,
@@ -625,6 +635,92 @@ describe('MapaPage', () => {
     expect(
       await screen.findByText(/pedido de atualização enviado/i),
     ).toBeInTheDocument();
+  });
+
+  it('re-fetches /api/location/overview on resume to restore coordinates and distance without waiting for a WS event', async () => {
+    let overviewCalls = 0;
+    const pausedPartners = makePartners().map((partner) =>
+      partner.username === 'thiago'
+        ? {
+            ...partner,
+            lat: null,
+            lng: null,
+            accuracy: null,
+            battery: null,
+            sharingPaused: true,
+            insidePlaceIds: [],
+            insidePlaceNames: [],
+          }
+        : partner,
+    );
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/auth/me') {
+        return new Response(JSON.stringify({ user: thiagoUser }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url === '/api/location/overview') {
+        overviewCalls += 1;
+        if (overviewCalls === 1) {
+          return new Response(
+            JSON.stringify(
+              makeOverview({
+                partners: pausedPartners,
+                distanceMeters: null,
+              }),
+            ),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(JSON.stringify(makeOverview()), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url === '/api/avatars/profiles') {
+        return new Response(JSON.stringify({ profiles: avatarProfiles }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url === '/api/location/sharing' && init?.method === 'PATCH') {
+        return new Response(JSON.stringify({ sharingPaused: false }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const user = userEvent.setup();
+    renderMapa();
+
+    const resumeBtn = await screen.findByRole('button', {
+      name: /retomar compartilhamento/i,
+    });
+    expect(resumeBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText('Indisponível')).toBeInTheDocument();
+    expect(leafletMockState.layerGroups[1]?.getLayers()).toHaveLength(1);
+
+    await user.click(resumeBtn);
+
+    expect(
+      await screen.findByRole('button', { name: /pausar compartilhamento/i }),
+    ).toHaveAttribute('aria-pressed', 'false');
+    await waitFor(() => {
+      expect(overviewCalls).toBe(2);
+    });
+
+    const thiagoCard = screen.getByRole('article', {
+      name: /status de thiago/i,
+    });
+    expect(await within(thiagoCard).findByText('Em Casa')).toBeInTheDocument();
+    expect(within(thiagoCard).getByText('88%')).toBeInTheDocument();
+    expect(screen.getByText('2,6 km')).toBeInTheDocument();
+    expect(leafletMockState.layerGroups[1]?.getLayers()).toHaveLength(2);
   });
 
   it('creates a saved place using map-click coordinates, edits, and deletes with inline confirmation', async () => {
