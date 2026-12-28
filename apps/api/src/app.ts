@@ -4,18 +4,28 @@ import { authPlugin } from './plugins/auth.plugin.js';
 import { authRoutes } from './routes/auth.routes.js';
 import { healthRoutes } from './routes/health.routes.js';
 import { mediaRoutes } from './routes/media.routes.js';
+import { postsRoutes } from './routes/posts.routes.js';
 import { spaRoutes } from './routes/spa.routes.js';
+import { timelineRoutes } from './routes/timeline.routes.js';
 import { wellKnownRoutes } from './routes/well-known.routes.js';
 import type { AuthService } from './services/auth.service.js';
 import type { MediaService } from './services/media.service.js';
+import type { PostsService } from './services/posts.service.js';
+import type { TimelineService } from './services/timeline.service.js';
 
 export interface BuildAppOptions {
   env: AppEnv;
   authService: AuthService;
   mediaService?: MediaService;
+  postsService?: PostsService;
+  timelineService?: TimelineService;
   checkDb: () => Promise<boolean>;
   webDistDir?: string;
   rateLimit?: {
+    max: number;
+    timeWindow: string | number;
+  };
+  likeRateLimit?: {
     max: number;
     timeWindow: string | number;
   };
@@ -51,6 +61,18 @@ export function buildApp(opts: BuildAppOptions): FastifyInstance {
   if (opts.mediaService) {
     app.register(mediaRoutes, {
       mediaService: opts.mediaService,
+    });
+  }
+  if (opts.postsService) {
+    app.register(postsRoutes, {
+      env: opts.env,
+      postsService: opts.postsService,
+      rateLimit: opts.likeRateLimit,
+    });
+  }
+  if (opts.timelineService) {
+    app.register(timelineRoutes, {
+      timelineService: opts.timelineService,
     });
   }
   app.register(wellKnownRoutes, { env: opts.env });
