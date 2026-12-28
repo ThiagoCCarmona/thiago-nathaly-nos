@@ -528,7 +528,7 @@ describe('HomePage', () => {
               recipientDisplayName: 'Nathaly',
               title: 'Tô com saudade',
               body: 'Saudade!',
-              category: 'quick_push',
+              category: 'quick_preset',
               deepLink: '/app/hub/notificacoes',
               createdAt: '2026-12-28T18:00:00.000Z',
             }),

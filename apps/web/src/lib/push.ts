@@ -141,34 +141,51 @@ export async function subscribeToWebPush(
     }
   }
 
+  if (typeof navigator.serviceWorker.getRegistration !== 'function') {
+    throw new Error('Service Worker ainda não registrado neste navegador.');
+  }
+  const existingRegistration = await navigator.serviceWorker.getRegistration();
+  if (!existingRegistration) {
+    throw new Error('Service Worker ainda não registrado neste navegador.');
+  }
+
   const registration = await navigator.serviceWorker.ready;
   let subscription = await registration.pushManager.getSubscription();
+  let createdNew = false;
   if (!subscription) {
     subscription = await registration.pushManager.subscribe({
       userVisibleOnly: true,
       applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
     });
+    createdNew = true;
   }
 
-  const serialized = subscription.toJSON();
-  const endpoint = serialized.endpoint ?? subscription.endpoint;
-  const p256dh = serialized.keys?.p256dh;
-  const auth = serialized.keys?.auth;
-  if (!endpoint || !p256dh || !auth) {
-    throw new Error('Não foi possível ler as chaves da inscrição push.');
-  }
+  try {
+    const serialized = subscription.toJSON();
+    const endpoint = serialized.endpoint ?? subscription.endpoint;
+    const p256dh = serialized.keys?.p256dh;
+    const auth = serialized.keys?.auth;
+    if (!endpoint || !p256dh || !auth) {
+      throw new Error('Não foi possível ler as chaves da inscrição push.');
+    }
 
-  await apiFetch<{ ok: boolean }>('/api/push/subscribe', {
-    method: 'POST',
-    body: JSON.stringify({
-      endpoint,
-      keys: { p256dh, auth },
-      deviceLabel: (deviceLabel?.trim() || detectDefaultDeviceLabel()).slice(
-        0,
-        80,
-      ),
-    }),
-  });
+    await apiFetch<{ ok: boolean }>('/api/push/subscribe', {
+      method: 'POST',
+      body: JSON.stringify({
+        endpoint,
+        keys: { p256dh, auth },
+        deviceLabel: (deviceLabel?.trim() || detectDefaultDeviceLabel()).slice(
+          0,
+          80,
+        ),
+      }),
+    });
+  } catch (err) {
+    if (createdNew) {
+      await subscription.unsubscribe().catch(() => {});
+    }
+    throw err;
+  }
 
   return subscription;
 }

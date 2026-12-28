@@ -34,7 +34,7 @@ const initialHistory: NotificationLogDto[] = [
     recipientDisplayName: 'Thiago',
     title: 'Te amo',
     body: 'Só queria te dizer que te amo muito.',
-    category: 'quick_push',
+    category: 'quick_preset',
     deepLink: '/app/hub/notificacoes',
     createdAt: '2026-12-28T15:00:00.000Z',
   },
@@ -147,7 +147,7 @@ function mockStandardFetch(options?: { vapidPublicKey?: string | null }) {
           recipientDisplayName: 'Nathaly',
           title: 'Tô com saudade',
           body: 'Passando para lembrar que estou com saudade de você.',
-          category: 'quick_push',
+          category: 'quick_preset',
           deepLink: '/app/hub/notificacoes',
           createdAt: '2026-12-28T18:00:00.000Z',
         };
@@ -320,6 +320,7 @@ describe('NotificationsPage', () => {
       await within(presetsSection).findByText('Tô com saudade'),
     ).toBeInTheDocument();
     expect(await within(historySection).findByText('Te amo')).toBeInTheDocument();
+    expect(within(historySection).getByText('Toque rápido')).toBeInTheDocument();
 
     // Send preset
     await user.click(
@@ -420,6 +421,9 @@ describe('NotificationsPage', () => {
     });
     expect(
       await within(historySection).findByText('Cheguei bem'),
+    ).toBeInTheDocument();
+    expect(
+      within(historySection).getByText('Mensagem livre'),
     ).toBeInTheDocument();
   });
 
@@ -523,7 +527,7 @@ describe('NotificationsPage', () => {
           recipientDisplayName: 'Thiago',
           title: 'Cheguei no trabalho',
           body: 'Tudo certo por aqui!',
-          category: 'geofence',
+          category: 'geofence_enter',
           deepLink: '/app/mapa',
           createdAt: '2026-12-28T19:00:00.000Z',
         },
@@ -536,5 +540,46 @@ describe('NotificationsPage', () => {
     expect(
       await within(historySection).findByText('Cheguei no trabalho'),
     ).toBeInTheDocument();
+    expect(within(historySection).getByText('Chegada')).toBeInTheDocument();
+  });
+
+  it('transitions device card to denied guidance immediately when permission is denied at runtime', async () => {
+    const notificationMock = {
+      permission: 'default' as NotificationPermission,
+      requestPermission: vi.fn(async () => {
+        notificationMock.permission = 'denied';
+        return 'denied' as NotificationPermission;
+      }),
+    };
+    Object.defineProperty(window, 'PushManager', {
+      configurable: true,
+      value: class PushManager {},
+    });
+    Object.defineProperty(window, 'Notification', {
+      configurable: true,
+      value: notificationMock,
+    });
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true,
+      value: {
+        getRegistration: vi.fn().mockResolvedValue(undefined),
+      },
+    });
+
+    mockStandardFetch();
+    const user = userEvent.setup();
+    renderNotificationsPage();
+
+    const activateBtn = await screen.findByRole('button', {
+      name: /ativar notificações/i,
+    });
+    await user.click(activateBtn);
+
+    expect(
+      await screen.findByText(/notificações estão bloqueadas para este site/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /ativar notificações/i }),
+    ).not.toBeInTheDocument();
   });
 });

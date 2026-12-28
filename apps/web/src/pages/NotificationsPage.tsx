@@ -22,7 +22,6 @@ import {
 import {
   useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
   type FormEvent,
@@ -58,14 +57,16 @@ const EMPTY_PRESET_FORM: PresetFormState = {
 
 function formatCategoryLabel(category: string): string {
   switch (category) {
-    case 'quick_push':
+    case 'quick_preset':
       return 'Toque rápido';
     case 'custom':
       return 'Mensagem livre';
-    case 'chat_message':
+    case 'chat':
       return 'Chat';
-    case 'geofence':
-      return 'Localização';
+    case 'geofence_enter':
+      return 'Chegada';
+    case 'geofence_exit':
+      return 'Saída';
     default:
       return 'Aviso';
   }
@@ -95,9 +96,8 @@ function mergeHistoryItem(
 export function NotificationsPage() {
   const { subscribe } = useRealtime();
 
-  const supportState: PushSupportState = useMemo(
-    () => getPushSupportState(),
-    [],
+  const [supportState, setSupportState] = useState<PushSupportState>(() =>
+    getPushSupportState(),
   );
 
   // Device push state
@@ -228,6 +228,7 @@ export function NotificationsPage() {
           : 'Não foi possível ativar as notificações neste aparelho.',
       );
     } finally {
+      setSupportState(getPushSupportState());
       setPushBusy(false);
     }
   }
@@ -246,6 +247,7 @@ export function NotificationsPage() {
           : 'Não foi possível desativar as notificações agora.',
       );
     } finally {
+      setSupportState(getPushSupportState());
       setPushBusy(false);
     }
   }
