@@ -356,6 +356,33 @@ describe('Avatar Profiles & Custom Frame Studio routes', () => {
         ).statusCode,
       ).toBe(400);
 
+      // Missing activeFrameId rejects atomically without mutating avatarMediaId.
+      expect(
+        (
+          await app.inject({
+            method: 'PATCH',
+            url: '/api/avatars/profiles/nathaly',
+            headers: { cookie: thiagoCookie },
+            payload: {
+              avatarMediaId: nathalyAvatar.id,
+              activeFrameId: randomUUID(),
+            },
+          })
+        ).statusCode,
+      ).toBe(400);
+      const afterFailedPatch = await app.inject({
+        method: 'GET',
+        url: '/api/avatars/profiles',
+        headers: { cookie: thiagoCookie },
+      });
+      expect(
+        (
+          afterFailedPatch.json() as {
+            profiles: Array<{ username: string; avatarMediaId: string | null }>;
+          }
+        ).profiles.find((p) => p.username === 'nathaly')?.avatarMediaId,
+      ).toBeNull();
+
       // Thiago updates Nathaly's avatar + frame.
       const patchNathalyRes = await app.inject({
         method: 'PATCH',

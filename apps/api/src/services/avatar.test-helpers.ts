@@ -11,6 +11,7 @@ import type {
   DeleteCustomFrameResult,
   PartnerAvatarRecord,
   UpdatePartnerAvatarRecordInput,
+  UpdatePartnerAvatarResult,
 } from './avatar.service.js';
 import { isUuid } from './media.service.js';
 
@@ -94,12 +95,18 @@ export function createInMemoryAvatarRepository(
     async updatePartnerAvatar(
       targetUsername: CoupleUsername,
       input: UpdatePartnerAvatarRecordInput,
-    ): Promise<PartnerAvatarRecord | null> {
+    ): Promise<UpdatePartnerAvatarResult> {
+      if (input.activeFrameId !== undefined && input.activeFrameId !== null) {
+        if (!isUuid(input.activeFrameId) || !framesById.has(input.activeFrameId)) {
+          return { status: 'frame_not_found' };
+        }
+      }
+
       const user = opts
         .getUsers()
         .find((item) => item.username === targetUsername);
       if (!user) {
-        return null;
+        return { status: 'user_not_found' };
       }
 
       if (input.avatarMediaId !== undefined) {
@@ -109,7 +116,7 @@ export function createInMemoryAvatarRepository(
         activeFrameByUser.set(targetUsername, input.activeFrameId);
       }
 
-      return buildProfile(targetUsername);
+      return { status: 'updated', profile: buildProfile(targetUsername) };
     },
 
     async listFrames(): Promise<AvatarFrameRecord[]> {

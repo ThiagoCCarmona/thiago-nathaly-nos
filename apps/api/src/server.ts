@@ -53,13 +53,6 @@ async function start(): Promise<void> {
     mediaRepo,
   );
 
-  try {
-    await avatarService.seedPresetFrames();
-  } catch (err) {
-    await pool.end().catch(() => {});
-    throw err;
-  }
-
   // From apps/api/dist/server.js (or apps/api/src/server.ts), ../../web/dist resolves to apps/web/dist.
   const webDistDir =
     process.env.WEB_DIST_DIR?.trim() ||

@@ -76,13 +76,25 @@ export type DeleteCustomFrameResult =
   | 'not_found'
   | 'cannot_delete_preset';
 
+/**
+ * Returned by `AvatarRepository.updatePartnerAvatar`.
+ * Note: `activeFrameId` validation intentionally lives inside
+ * `AvatarRepository.updatePartnerAvatar`'s transaction (`FOR KEY SHARE` before
+ * `UPDATE users`) to match `deleteCustomFrame`'s `avatar_frames -> users`
+ * lock order and prevent TOCTOU FK errors (`23503`) or deadlocks (`40P01`).
+ */
+export type UpdatePartnerAvatarResult =
+  | { status: 'updated'; profile: PartnerAvatarRecord }
+  | { status: 'user_not_found' }
+  | { status: 'frame_not_found' };
+
 export interface AvatarRepository {
   seedPresetFrames(presets: readonly PresetAvatarFrame[]): Promise<void>;
   listPartnerProfiles(): Promise<PartnerAvatarRecord[]>;
   updatePartnerAvatar(
     targetUsername: CoupleUsername,
     input: UpdatePartnerAvatarRecordInput,
-  ): Promise<PartnerAvatarRecord | null>;
+  ): Promise<UpdatePartnerAvatarResult>;
   listFrames(): Promise<AvatarFrameRecord[]>;
   findFrameById(id: string): Promise<AvatarFrameRecord | null>;
   createFrame(input: CreateAvatarFrameRecordInput): Promise<AvatarFrameRecord>;
@@ -215,19 +227,6 @@ async function validateFrameOverlayMediaId(
   }
 }
 
-async function validateFrameId(
-  repo: Pick<AvatarRepository, 'findFrameById'>,
-  frameId: string,
-): Promise<void> {
-  if (!isUuid(frameId)) {
-    throw new AvatarValidationError('ID de moldura inválido');
-  }
-  const frame = await repo.findFrameById(frameId);
-  if (!frame) {
-    throw new AvatarValidationError('Moldura não encontrada');
-  }
-}
-
 /** PostgreSQL-backed AvatarRepository powered by Drizzle ORM. */
 export function createPgAvatarRepository(db: AppDatabase): AvatarRepository {
   return {
@@ -290,8 +289,25 @@ export function createPgAvatarRepository(db: AppDatabase): AvatarRepository {
     async updatePartnerAvatar(
       targetUsername: CoupleUsername,
       input: UpdatePartnerAvatarRecordInput,
-    ): Promise<PartnerAvatarRecord | null> {
+    ): Promise<UpdatePartnerAvatarResult> {
       return db.transaction(async (tx) => {
+        if (input.activeFrameId !== undefined && input.activeFrameId !== null) {
+          if (!isUuid(input.activeFrameId)) {
+            return { status: 'frame_not_found' };
+          }
+          // Lock avatar_frames before users to match deleteCustomFrame's lock
+          // order (avatar_frames -> users) and prevent 40P01 deadlocks / 23503 FKs.
+          const [frame] = await tx
+            .select({ id: avatarFrames.id })
+            .from(avatarFrames)
+            .where(eq(avatarFrames.id, input.activeFrameId))
+            .for('key share');
+
+          if (!frame) {
+            return { status: 'frame_not_found' };
+          }
+        }
+
         const updates: Partial<typeof users.$inferInsert> = {};
         if (input.avatarMediaId !== undefined) {
           updates.avatarMediaId = input.avatarMediaId;
@@ -308,7 +324,7 @@ export function createPgAvatarRepository(db: AppDatabase): AvatarRepository {
             .returning({ username: users.username });
 
           if (!updated) {
-            return null;
+            return { status: 'user_not_found' };
           }
         }
 
@@ -330,7 +346,10 @@ export function createPgAvatarRepository(db: AppDatabase): AvatarRepository {
           .where(eq(users.username, targetUsername))
           .limit(1);
 
-        return row ? mapJoinedProfileRow(row) : null;
+        if (!row) {
+          return { status: 'user_not_found' };
+        }
+        return { status: 'updated', profile: mapJoinedProfileRow(row) };
       });
     },
 
@@ -460,8 +479,12 @@ export function createAvatarService(
       if (input.avatarMediaId !== undefined && input.avatarMediaId !== null) {
         await validateAvatarMediaId(mediaRepo, input.avatarMediaId);
       }
-      if (input.activeFrameId !== undefined && input.activeFrameId !== null) {
-        await validateFrameId(repo, input.activeFrameId);
+      if (
+        input.activeFrameId !== undefined &&
+        input.activeFrameId !== null &&
+        !isUuid(input.activeFrameId)
+      ) {
+        throw new AvatarValidationError('ID de moldura inválido');
       }
 
       const patch: UpdatePartnerAvatarRecordInput = {};
@@ -472,11 +495,14 @@ export function createAvatarService(
         patch.activeFrameId = input.activeFrameId;
       }
 
-      const updated = await repo.updatePartnerAvatar(targetUsername, patch);
-      if (!updated) {
+      const result = await repo.updatePartnerAvatar(targetUsername, patch);
+      if (result.status === 'frame_not_found') {
+        throw new AvatarValidationError('Moldura não encontrada');
+      }
+      if (result.status === 'user_not_found') {
         throw new AvatarNotFoundError(`Perfil "${targetUsername}" não encontrado`);
       }
-      return toPartnerAvatarProfile(updated);
+      return toPartnerAvatarProfile(result.profile);
     },
 
     async listFrames(): Promise<AvatarFrameDto[]> {
