@@ -109,8 +109,15 @@ export function SacPage() {
     {},
   );
   const triageInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const mountedRef = useRef(true);
   const listSeqRef = useRef(0);
   const detailSeqRef = useRef(0);
+  const triageSeqRef = useRef(0);
+  const selectedTicketIdRef = useRef<string | null>(null);
+  const activeTabRef = useRef<SacTabKey>(activeTab);
+  const statusFilterRef = useRef<StatusFilter>('all');
+
+  activeTabRef.current = activeTab;
 
   // Triage & formal confirmation card state
   const [turns, setTurns] = useState<SacTriageTurn[]>([]);
@@ -141,6 +148,19 @@ export function SacPage() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
 
+  statusFilterRef.current = statusFilter;
+  selectedTicketIdRef.current = selectedTicketId;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      listSeqRef.current += 1;
+      detailSeqRef.current += 1;
+      triageSeqRef.current += 1;
+    };
+  }, []);
+
   const loadTickets = useCallback(
     async (
       tab: Exclude<SacTabKey, 'abrir'>,
@@ -166,12 +186,18 @@ export function SacPage() {
           improvementSummary: SacCategorySummary[];
         }>(`/api/sac/tickets?${params.toString()}`);
 
-        if (seq !== listSeqRef.current) return;
+        if (
+          !mountedRef.current ||
+          seq !== listSeqRef.current ||
+          activeTabRef.current !== tab
+        ) {
+          return;
+        }
         setListError(null);
         setTickets(data.tickets);
         setImprovementSummary(data.improvementSummary);
       } catch (err) {
-        if (seq !== listSeqRef.current) return;
+        if (!mountedRef.current || seq !== listSeqRef.current) return;
         if (!options.silent) {
           setTickets([]);
           setImprovementSummary([]);
@@ -182,7 +208,7 @@ export function SacPage() {
           );
         }
       } finally {
-        if (seq === listSeqRef.current && !options.silent) {
+        if (mountedRef.current && seq === listSeqRef.current && !options.silent) {
           setListLoading(false);
         }
       }
@@ -201,6 +227,7 @@ export function SacPage() {
 
   function resetDetailSelection() {
     detailSeqRef.current += 1;
+    selectedTicketIdRef.current = null;
     setSelectedTicketId(null);
     setSelectedDetail(null);
     setDetailError(null);
@@ -208,6 +235,7 @@ export function SacPage() {
   }
 
   function selectTab(nextTab: SacTabKey, focusButton = false) {
+    activeTabRef.current = nextTab;
     resetDetailSelection();
     setSearchParams(
       (prev) => {
@@ -247,6 +275,7 @@ export function SacPage() {
 
   const openTicketDetail = useCallback(async (ticketId: string) => {
     const seq = ++detailSeqRef.current;
+    selectedTicketIdRef.current = ticketId;
     setSelectedTicketId(ticketId);
     setSelectedDetail(null);
     setDetailError(null);
@@ -255,10 +284,22 @@ export function SacPage() {
       const detail = await apiFetch<SacTicketDetailDto>(
         `/api/sac/tickets/${ticketId}`,
       );
-      if (seq !== detailSeqRef.current) return;
+      if (
+        !mountedRef.current ||
+        seq !== detailSeqRef.current ||
+        selectedTicketIdRef.current !== ticketId
+      ) {
+        return;
+      }
       setSelectedDetail(detail);
     } catch (err) {
-      if (seq !== detailSeqRef.current) return;
+      if (
+        !mountedRef.current ||
+        seq !== detailSeqRef.current ||
+        selectedTicketIdRef.current !== ticketId
+      ) {
+        return;
+      }
       setSelectedDetail(null);
       setDetailError(
         err instanceof ApiError
@@ -266,7 +307,7 @@ export function SacPage() {
           : 'Não foi possível carregar os detalhes do protocolo.',
       );
     } finally {
-      if (seq === detailSeqRef.current) {
+      if (mountedRef.current && seq === detailSeqRef.current) {
         setDetailLoading(false);
       }
     }
@@ -280,8 +321,11 @@ export function SacPage() {
       return;
     }
 
+    const seq = ++triageSeqRef.current;
+    const priorTurns = turns;
+    const priorDraftSource = draftSource;
     const userTurn: SacTriageTurn = { role: 'user', content: trimmed };
-    const nextTurns = [...turns, userTurn].slice(-24);
+    const nextTurns = [...priorTurns, userTurn].slice(-24);
 
     setTriageError(null);
     setSubmitTicketError(null);
@@ -294,18 +338,20 @@ export function SacPage() {
         method: 'POST',
         body: JSON.stringify({ turns: nextTurns }),
       });
+      if (!mountedRef.current || seq !== triageSeqRef.current) return;
       setTurns([...nextTurns, { role: 'assistant', content: res.reply }]);
       setMissingFields(res.missingFields);
       if (res.readyToConfirm && res.draft) {
         setDraftForm(draftToFormState(res.draft));
         setDraftSource('ai');
-      } else if (draftSource === 'ai') {
+      } else if (priorDraftSource === 'ai') {
         setDraftSource(null);
         setDraftForm(emptyDraftForm());
       }
     } catch (err) {
+      if (!mountedRef.current || seq !== triageSeqRef.current) return;
       // Roll back the failed user turn and restore input so retry stays clean.
-      setTurns(turns);
+      setTurns(priorTurns);
       setTriageInput(trimmed);
       setTriageError(
         err instanceof ApiError
@@ -313,7 +359,9 @@ export function SacPage() {
           : 'A triagem por IA está indisponível no momento. Você pode preencher o formulário formal manualmente.',
       );
     } finally {
-      setTriageLoading(false);
+      if (mountedRef.current && seq === triageSeqRef.current) {
+        setTriageLoading(false);
+      }
     }
   }
 
@@ -329,6 +377,8 @@ export function SacPage() {
   }
 
   function handleResetTriage() {
+    triageSeqRef.current += 1;
+    setTriageLoading(false);
     setTurns([]);
     setTriageInput('');
     setTriageError(null);
@@ -374,8 +424,11 @@ export function SacPage() {
           rawTranscript: draftSource === 'manual' ? [] : turns.slice(-40),
         }),
       });
+      if (!mountedRef.current) return;
 
-      // Reset triage composer after successful registration.
+      // Reset triage composer and invalidate any in-flight triage turn.
+      triageSeqRef.current += 1;
+      setTriageLoading(false);
       setTurns([]);
       setTriageInput('');
       setTriageError(null);
@@ -385,6 +438,9 @@ export function SacPage() {
 
       // Navigate straight to the newly issued protocol detail.
       detailSeqRef.current += 1;
+      selectedTicketIdRef.current = created.ticket.id;
+      activeTabRef.current = 'protocolos';
+      statusFilterRef.current = 'all';
       setSelectedTicketId(created.ticket.id);
       setSelectedDetail(created);
       setDetailError(null);
@@ -399,23 +455,29 @@ export function SacPage() {
         { replace: true },
       );
     } catch (err) {
+      if (!mountedRef.current) return;
       setSubmitTicketError(
         err instanceof ApiError
           ? err.message
           : 'Não foi possível registrar o protocolo agora.',
       );
     } finally {
-      setSubmittingTicket(false);
+      if (mountedRef.current) {
+        setSubmittingTicket(false);
+      }
     }
   }
 
   function handleDetailChange(updated: SacTicketDetailDto) {
-    setSelectedDetail(updated);
+    if (selectedTicketIdRef.current === updated.ticket.id) {
+      setSelectedDetail(updated);
+    }
     setTickets((prev) =>
       prev.map((item) => (item.id === updated.ticket.id ? updated.ticket : item)),
     );
-    if (activeTab !== 'abrir') {
-      void loadTickets(activeTab, statusFilter, { silent: true });
+    const liveTab = activeTabRef.current;
+    if (liveTab !== 'abrir') {
+      void loadTickets(liveTab, statusFilterRef.current, { silent: true });
     }
   }
 
@@ -424,25 +486,36 @@ export function SacPage() {
     ticket: SacTicketDto;
     previousStatus: SacStatus;
   }) {
-    setSelectedDetail((prev) => {
-      if (!prev || prev.ticket.id !== result.ticket.id) return prev;
-      return {
-        ...prev,
-        ticket: result.ticket,
-        messages: [...prev.messages, result.message],
-      };
-    });
+    if (selectedTicketIdRef.current === result.ticket.id) {
+      setSelectedDetail((prev) => {
+        if (!prev || prev.ticket.id !== result.ticket.id) return prev;
+        return {
+          ...prev,
+          ticket: result.ticket,
+          messages: [...prev.messages, result.message],
+        };
+      });
+    }
     setTickets((prev) =>
       prev.map((item) => (item.id === result.ticket.id ? result.ticket : item)),
     );
 
-    if (result.ticket.status !== result.previousStatus) {
+    if (
+      result.ticket.status !== result.previousStatus &&
+      selectedTicketIdRef.current === result.ticket.id
+    ) {
       // Refresh detail quietly so server-generated status history row appears.
       const ticketId = result.ticket.id;
       const seq = ++detailSeqRef.current;
       void apiFetch<SacTicketDetailDto>(`/api/sac/tickets/${ticketId}`)
         .then((fresh) => {
-          if (seq !== detailSeqRef.current) return;
+          if (
+            !mountedRef.current ||
+            seq !== detailSeqRef.current ||
+            selectedTicketIdRef.current !== ticketId
+          ) {
+            return;
+          }
           setSelectedDetail(fresh);
         })
         .catch(() => {
@@ -450,8 +523,9 @@ export function SacPage() {
         });
     }
 
-    if (activeTab !== 'abrir') {
-      void loadTickets(activeTab, statusFilter, { silent: true });
+    const liveTab = activeTabRef.current;
+    if (liveTab !== 'abrir') {
+      void loadTickets(liveTab, statusFilterRef.current, { silent: true });
     }
   }
 

@@ -155,17 +155,53 @@ export function SacTicketDetailPanel({
   const [statusNote, setStatusNote] = useState('');
 
   const replyTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const mountedRef = useRef(true);
+  const ticketIdRef = useRef(ticket.id);
+  const messageSeqRef = useRef(0);
+  const aiSeqRef = useRef(0);
+  const statusSeqRef = useRef(0);
+
+  ticketIdRef.current = ticket.id;
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      messageSeqRef.current += 1;
+      aiSeqRef.current += 1;
+      statusSeqRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    ticketIdRef.current = ticket.id;
+    messageSeqRef.current += 1;
+    aiSeqRef.current += 1;
+    statusSeqRef.current += 1;
     setReplyBody('');
     setAiAssisted(false);
+    setSendingMessage(false);
     setMessageError(null);
     setAiDrafts([]);
+    setGeneratingAi(false);
     setAiError(null);
+    setStatusBusy(false);
     setStatusError(null);
     setPendingAction(null);
     setStatusNote('');
   }, [ticket.id]);
+
+  function isCurrentRequest(
+    capturedTicketId: string,
+    seq: number,
+    seqRef: { current: number },
+  ): boolean {
+    return (
+      mountedRef.current &&
+      ticketIdRef.current === capturedTicketId &&
+      seqRef.current === seq
+    );
+  }
 
   const canResolve =
     isComplainant && canComplainantTransitionSacStatus(ticket.status, 'RESOLVIDA');
@@ -183,6 +219,8 @@ export function SacTicketDetailPanel({
       return;
     }
 
+    const capturedTicketId = ticket.id;
+    const seq = ++messageSeqRef.current;
     setMessageError(null);
     setSendingMessage(true);
     const previousStatus = ticket.status;
@@ -190,13 +228,14 @@ export function SacTicketDetailPanel({
       const result = await apiFetch<{
         message: SacMessageDto;
         ticket: SacTicketDto;
-      }>(`/api/sac/tickets/${ticket.id}/messages`, {
+      }>(`/api/sac/tickets/${capturedTicketId}/messages`, {
         method: 'POST',
         body: JSON.stringify({
           body: trimmed,
           aiAssisted,
         }),
       });
+      if (!isCurrentRequest(capturedTicketId, seq, messageSeqRef)) return;
       setReplyBody('');
       setAiAssisted(false);
       onMessageSent({
@@ -205,29 +244,36 @@ export function SacTicketDetailPanel({
         previousStatus,
       });
     } catch (err) {
+      if (!isCurrentRequest(capturedTicketId, seq, messageSeqRef)) return;
       setMessageError(
         err instanceof ApiError
           ? err.message
           : 'Não foi possível enviar a mensagem agora.',
       );
     } finally {
-      setSendingMessage(false);
+      if (isCurrentRequest(capturedTicketId, seq, messageSeqRef)) {
+        setSendingMessage(false);
+      }
     }
   }
 
   async function handleGenerateAiReply() {
+    const capturedTicketId = ticket.id;
+    const seq = ++aiSeqRef.current;
     setAiError(null);
     setGeneratingAi(true);
     try {
       const result = await apiFetch<{ drafts: string[] }>(
-        `/api/sac/tickets/${ticket.id}/ai-reply`,
+        `/api/sac/tickets/${capturedTicketId}/ai-reply`,
         {
           method: 'POST',
           body: JSON.stringify({ tone: selectedTone }),
         },
       );
+      if (!isCurrentRequest(capturedTicketId, seq, aiSeqRef)) return;
       setAiDrafts(result.drafts);
     } catch (err) {
+      if (!isCurrentRequest(capturedTicketId, seq, aiSeqRef)) return;
       setAiDrafts([]);
       setAiError(
         err instanceof ApiError
@@ -235,7 +281,9 @@ export function SacTicketDetailPanel({
           : 'A resposta assistida por IA está indisponível no momento. Você pode responder manualmente abaixo.',
       );
     } finally {
-      setGeneratingAi(false);
+      if (isCurrentRequest(capturedTicketId, seq, aiSeqRef)) {
+        setGeneratingAi(false);
+      }
     }
   }
 
@@ -250,6 +298,8 @@ export function SacTicketDetailPanel({
     toStatus: SacComplainantTargetStatus,
     note?: string,
   ) {
+    const capturedTicketId = ticket.id;
+    const seq = ++statusSeqRef.current;
     setStatusError(null);
     setStatusBusy(true);
     try {
@@ -261,23 +311,27 @@ export function SacTicketDetailPanel({
         payload.note = trimmed.length > 0 ? trimmed : null;
       }
       const updated = await apiFetch<SacTicketDetailDto>(
-        `/api/sac/tickets/${ticket.id}/status`,
+        `/api/sac/tickets/${capturedTicketId}/status`,
         {
           method: 'PATCH',
           body: JSON.stringify(payload),
         },
       );
+      if (!isCurrentRequest(capturedTicketId, seq, statusSeqRef)) return;
       setPendingAction(null);
       setStatusNote('');
       onDetailChange(updated);
     } catch (err) {
+      if (!isCurrentRequest(capturedTicketId, seq, statusSeqRef)) return;
       setStatusError(
         err instanceof ApiError
           ? err.message
           : 'Não foi possível atualizar o status do protocolo.',
       );
     } finally {
-      setStatusBusy(false);
+      if (isCurrentRequest(capturedTicketId, seq, statusSeqRef)) {
+        setStatusBusy(false);
+      }
     }
   }
 

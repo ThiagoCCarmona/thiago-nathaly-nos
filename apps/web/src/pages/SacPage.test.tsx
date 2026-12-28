@@ -4,7 +4,7 @@ import type {
   SacTicketDto,
   SacTriageResponseDto,
 } from '@nos/shared';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -953,5 +953,267 @@ describe('SacPage', () => {
     expect(alert).toHaveTextContent(/gemini offline/i);
     expect(alert.className).not.toMatch(/pink/i);
     expect(screen.getByLabelText(/sua resposta/i)).toBeEnabled();
+  });
+
+  it('discards late triage resolution and rejection after clicking Reiniciar atendimento', async () => {
+    let triageCall = 0;
+    const firstTriage: { resolve: ((res: Response) => void) | null } = {
+      resolve: null,
+    };
+    const secondTriage: { reject: ((err: unknown) => void) | null } = {
+      reject: null,
+    };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = new URL(
+        typeof input === 'string' ? input : input.toString(),
+        'http://localhost',
+      );
+      const method = init?.method ?? 'GET';
+
+      if (url.pathname === '/api/auth/me') {
+        return jsonResponse({ user: thiagoUser });
+      }
+      if (url.pathname === '/api/sac/triage' && method === 'POST') {
+        triageCall += 1;
+        if (triageCall === 1) {
+          return new Promise<Response>((resolve) => {
+            firstTriage.resolve = resolve;
+          });
+        }
+        return new Promise<Response>((_, reject) => {
+          secondTriage.reject = reject;
+        });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const user = userEvent.setup();
+    renderSac();
+
+    const chatInput = await screen.findByLabelText(/descreva o ocorrido/i);
+    await user.type(chatInput, 'Primeira conversa que será descartada.');
+    await user.click(
+      screen.getByRole('button', { name: /enviar para triagem/i }),
+    );
+    expect(
+      screen.getByRole('button', { name: /analisando/i }),
+    ).toBeDisabled();
+
+    await user.click(
+      screen.getByRole('button', { name: /reiniciar atendimento/i }),
+    );
+    expect(
+      screen.getByRole('button', { name: /enviar para triagem/i }),
+    ).toBeEnabled();
+    expect(chatInput).toHaveValue('');
+
+    // Late resolution from discarded first conversation must be ignored
+    await act(async () => {
+      firstTriage.resolve?.(
+        jsonResponse({
+          reply: 'Resposta obsoleta que não deve aparecer.',
+          readyToConfirm: true,
+          missingFields: [],
+          draft: {
+            category: 'pontualidade',
+            severity: 'grave',
+            summary: 'Rascunho descartado',
+            details: 'Detalhes descartados',
+            expectedResolution: 'Resolução descartada',
+            incidentDate: '2026-12-27',
+          },
+        } satisfies SacTriageResponseDto),
+      );
+      await Promise.resolve();
+    });
+
+    expect(
+      screen.queryByText(/resposta obsoleta que não deve aparecer/i),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('heading', { name: /cartão de confirmação formal/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/primeira conversa que será descartada/i),
+    ).not.toBeInTheDocument();
+
+    // Start second triage turn, reset, then late rejection must not show alert or restore text
+    await user.type(chatInput, 'Segunda conversa descartada.');
+    await user.click(
+      screen.getByRole('button', { name: /enviar para triagem/i }),
+    );
+    await user.click(
+      screen.getByRole('button', { name: /reiniciar atendimento/i }),
+    );
+
+    await act(async () => {
+      secondTriage.reject?.(new Error('Falha tardia da IA'));
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(chatInput).toHaveValue('');
+    expect(
+      screen.queryByText(/segunda conversa descartada/i),
+    ).not.toBeInTheDocument();
+  });
+
+  it('ignores late PATCH status and POST message completions after switching tickets or tabs', async () => {
+    const deferredStatus: { resolve: ((res: Response) => void) | null } = {
+      resolve: null,
+    };
+    const deferredMessage: { resolve: ((res: Response) => void) | null } = {
+      resolve: null,
+    };
+
+    const respondedDetail = makeDetail(openedByThiagoRespondedTicket);
+    const openDetail = makeDetail(openedByThiagoOpenTicket);
+    const resolvedTicketA: SacTicketDto = {
+      ...openedByThiagoRespondedTicket,
+      status: 'RESOLVIDA',
+      updatedAt: '2026-12-28T17:00:00.000Z',
+    };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = new URL(
+        typeof input === 'string' ? input : input.toString(),
+        'http://localhost',
+      );
+      const method = init?.method ?? 'GET';
+
+      if (url.pathname === '/api/auth/me') {
+        return jsonResponse({ user: thiagoUser });
+      }
+      if (url.pathname === '/api/sac/tickets' && method === 'GET') {
+        const view = url.searchParams.get('view');
+        if (view === 'mine_opened') {
+          return jsonResponse({
+            tickets: [openedByThiagoRespondedTicket, openedByThiagoOpenTicket],
+            improvementSummary: [],
+          });
+        }
+        if (view === 'my_improvements') {
+          return jsonResponse({
+            tickets: [improvementAgainstThiagoTicket],
+            improvementSummary: improvementSummaryFixture,
+          });
+        }
+      }
+      if (
+        url.pathname ===
+          `/api/sac/tickets/${openedByThiagoRespondedTicket.id}` &&
+        method === 'GET'
+      ) {
+        return jsonResponse(respondedDetail);
+      }
+      if (
+        url.pathname === `/api/sac/tickets/${openedByThiagoOpenTicket.id}` &&
+        method === 'GET'
+      ) {
+        return jsonResponse(openDetail);
+      }
+      if (
+        url.pathname ===
+          `/api/sac/tickets/${openedByThiagoRespondedTicket.id}/status` &&
+        method === 'PATCH'
+      ) {
+        return new Promise<Response>((resolve) => {
+          deferredStatus.resolve = resolve;
+        });
+      }
+      if (
+        url.pathname ===
+          `/api/sac/tickets/${openedByThiagoOpenTicket.id}/messages` &&
+        method === 'POST'
+      ) {
+        return new Promise<Response>((resolve) => {
+          deferredMessage.resolve = resolve;
+        });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const user = userEvent.setup();
+    renderSac('/app/hub/sac?tab=protocolos');
+
+    // Open Ticket A, trigger pending PATCH status, go back, open Ticket B
+    await user.click(
+      await screen.findByRole('button', { name: /SAC-2026-0001/i }),
+    );
+    await user.click(
+      await screen.findByRole('button', { name: /^resolvida$/i }),
+    );
+    await user.click(
+      screen.getByRole('button', { name: /voltar para a lista/i }),
+    );
+    await user.click(
+      await screen.findByRole('button', { name: /SAC-2026-0002/i }),
+    );
+    expect(
+      await screen.findByText(/esqueceu de avisar que chegou em casa/i),
+    ).toBeInTheDocument();
+
+    // Late PATCH completion for Ticket A must NOT overwrite Ticket B detail
+    await act(async () => {
+      deferredStatus.resolve?.(jsonResponse(makeDetail(resolvedTicketA)));
+      await Promise.resolve();
+    });
+
+    expect(
+      screen.getByText(/esqueceu de avisar que chegou em casa/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/atraso de 25 minutos para o jantar/i),
+    ).not.toBeInTheDocument();
+
+    // On Ticket B, trigger pending POST message, then switch tab to Pontos de Melhoria
+    await user.type(
+      screen.getByLabelText(/sua resposta/i),
+      'Complemento pendente',
+    );
+    await user.click(screen.getByRole('button', { name: /enviar mensagem/i }));
+    await user.click(
+      screen.getByRole('tab', { name: /pontos de melhoria/i }),
+    );
+
+    const summaryRegion = await screen.findByRole('region', {
+      name: /resumo por categoria/i,
+    });
+    expect(
+      within(summaryRegion).getByText('Atenção e carinho'),
+    ).toBeInTheDocument();
+    expect(await screen.findByText('SAC-2026-0003')).toBeInTheDocument();
+
+    // Late POST message completion from protocolos must NOT overwrite melhorias list/summary
+    await act(async () => {
+      deferredMessage.resolve?.(
+        jsonResponse(
+          {
+            message: {
+              id: 'msg-late-1',
+              ticketId: openedByThiagoOpenTicket.id,
+              senderId: thiagoUser.id,
+              senderUsername: 'thiago',
+              senderDisplayName: 'Thiago',
+              body: 'Complemento pendente',
+              aiAssisted: false,
+              createdAt: '2026-12-28T17:10:00.000Z',
+            },
+            ticket: openedByThiagoOpenTicket,
+          },
+          201,
+        ),
+      );
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText('SAC-2026-0003')).toBeInTheDocument();
+    expect(screen.queryByText('SAC-2026-0002')).not.toBeInTheDocument();
+    expect(
+      within(
+        screen.getByRole('region', { name: /resumo por categoria/i }),
+      ).getByText('Atenção e carinho'),
+    ).toBeInTheDocument();
   });
 });
