@@ -127,8 +127,10 @@ async function validateChatMediaIds(
   mediaRepo: Pick<MediaRepository, 'findMediaById'>,
   mediaIds: string[],
 ): Promise<string[]> {
-  const uniqueIds = [...new Set(mediaIds)];
-  for (const mediaId of uniqueIds) {
+  const normalizedIds = [...new Set(mediaIds.map((id) => id.toLowerCase()))];
+  const canonicalIds: string[] = [];
+  const seenCanonical = new Set<string>();
+  for (const mediaId of normalizedIds) {
     if (!isUuid(mediaId)) {
       throw new ChatValidationError('ID de mídia inválido');
     }
@@ -139,8 +141,13 @@ async function validateChatMediaIds(
     if (record.visibilityScope !== 'private_chat') {
       throw new ChatValidationError('Mídia não pertence ao escopo do chat');
     }
+    const canonicalId = record.id.toLowerCase();
+    if (!seenCanonical.has(canonicalId)) {
+      seenCanonical.add(canonicalId);
+      canonicalIds.push(record.id);
+    }
   }
-  return uniqueIds;
+  return canonicalIds;
 }
 
 async function hydrateMessages(
@@ -263,7 +270,9 @@ export function createPgChatRepository(db: AppDatabase): ChatRepository {
     async createMessage(
       input: CreateChatMessageRecordInput,
     ): Promise<ChatMessageDto> {
-      const uniqueMediaIds = [...new Set(input.mediaIds)];
+      const uniqueMediaIds = [
+        ...new Set(input.mediaIds.map((mediaId) => mediaId.toLowerCase())),
+      ];
 
       const createdId = await db.transaction(async (tx) => {
         const [inserted] = await tx
@@ -455,9 +464,9 @@ export function createChatService(
       });
 
       if (pushService) {
-        const partner = await repo.findOtherPartner(sender.id);
-        if (partner && !realtimeHub?.isChatFocused(partner.id)) {
-          try {
+        try {
+          const partner = await repo.findOtherPartner(sender.id);
+          if (partner && !realtimeHub?.isChatFocused(partner.id)) {
             await pushService.notifyPartner({
               senderId: sender.id,
               recipientId: partner.id,
@@ -466,11 +475,11 @@ export function createChatService(
               category: 'chat',
               deepLink: CHAT_DEEP_LINK,
             });
-          } catch (err: unknown) {
-            logger?.warn('Chat push notification failed', {
-              error: err instanceof Error ? err.message : String(err),
-            });
           }
+        } catch (err: unknown) {
+          logger?.warn('Chat push notification failed', {
+            error: err instanceof Error ? err.message : String(err),
+          });
         }
       }
 

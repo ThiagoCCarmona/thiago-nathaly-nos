@@ -116,7 +116,7 @@ export function createInMemoryChatRepository(
         if (!isUuid(query.before)) {
           throw new ChatValidationError('Cursor inválido');
         }
-        const cursor = messagesById.get(query.before);
+        const cursor = messagesById.get(query.before.toLowerCase());
         if (!cursor) {
           return { messages: [], nextCursor: null };
         }
@@ -143,7 +143,9 @@ export function createInMemoryChatRepository(
         id: randomUUID(),
         senderId: input.senderId,
         body: input.body,
-        mediaIds: [...new Set(input.mediaIds)],
+        mediaIds: [
+          ...new Set(input.mediaIds.map((mediaId) => mediaId.toLowerCase())),
+        ],
         readAt: null,
         createdAt,
       };

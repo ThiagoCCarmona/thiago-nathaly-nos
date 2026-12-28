@@ -305,14 +305,14 @@ describe('Private 1:1 couple chat routes', () => {
         const wsNathalyEvent = waitForJsonEvent(nathalyWs);
         const wsThiagoEvent = waitForJsonEvent(thiagoWs);
 
-        // Send duplicate photoId in mediaIds to confirm deduplication preserves order without PK error.
+        // Send mixed-case duplicate photoId in mediaIds to confirm case-insensitive deduplication without PK error.
         const sendRes = await app.inject({
           method: 'POST',
           url: '/api/chat/messages',
           headers: { cookie: thiagoCookie },
           payload: {
             body: 'Olha essa foto!',
-            mediaIds: [photoId, photoId],
+            mediaIds: [photoId.toLowerCase(), photoId.toUpperCase()],
           },
         });
         expect(sendRes.statusCode).toBe(201);
@@ -580,6 +580,37 @@ describe('Private 1:1 couple chat routes', () => {
       }
     } finally {
       await failingSetup.app.close();
+    }
+
+    // Separate app instance where findOtherPartner throws after persistence -> still returns 201 and broadcasts WS.
+    const lookupFailingSetup = await setupApp();
+    vi.spyOn(lookupFailingSetup.chatRepo, 'findOtherPartner').mockRejectedValue(
+      new Error('partner lookup failed'),
+    );
+    try {
+      const ws = await lookupFailingSetup.app.injectWS('/api/ws', {
+        headers: { cookie: lookupFailingSetup.thiagoCookie },
+      });
+      try {
+        const wsEvent = waitForJsonEvent(ws);
+        const res = await lookupFailingSetup.app.inject({
+          method: 'POST',
+          url: '/api/chat/messages',
+          headers: { cookie: lookupFailingSetup.thiagoCookie },
+          payload: { body: 'Chegou mesmo com lookup de parceiro falhando' },
+        });
+        expect(res.statusCode).toBe(201);
+        const created = res.json() as ChatMessageDto;
+        expect(await wsEvent).toEqual({
+          type: 'chat_message',
+          message: created,
+        });
+        expect(lookupFailingSetup.notifyPartnerSpy).not.toHaveBeenCalled();
+      } finally {
+        ws.close();
+      }
+    } finally {
+      await lookupFailingSetup.app.close();
     }
   });
 
