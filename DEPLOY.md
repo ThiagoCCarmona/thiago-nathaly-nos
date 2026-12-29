@@ -100,20 +100,26 @@ docker compose config > /dev/null && echo "Compose config valid"
 
 ## 3. External Credentials Checklist
 
-Phase 0 boots and authenticates without external API keys, but `.env` reserves these variables for integrated features:
+The full v1 app (Phases 0–3) boots and authenticates without external API keys; integrated features activate automatically once their environment variables are populated:
 
 - **Google Gemini (`GEMINI_API_KEY`, `GEMINI_MODEL=gemini-2.5-flash`)**
   - Create an API key in Google AI Studio or Google Cloud.
-  - **Quota / billing note:** Real local restaurant and outing recommendations rely on **Google Search Grounding**. Ensure billing/quota for Search Grounding is enabled on the Gemini API project; otherwise grounded searches will hit free-tier limits or fail.
+  - **Search Grounding quota / billing note:** Real local restaurant and outing recommendations in Ideias rely on **Google Search Grounding**. Ensure billing and Search Grounding quota are enabled on the Gemini API project; otherwise grounded searches will hit free-tier limits or fail.
 - **Google Calendar OAuth 2.0 (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`)**
-  - In Google Cloud Console, enable the **Google Calendar API** and configure the OAuth consent screen (External/Testing with both couple accounts added as test users, or Internal/In Production).
-  - Request strictly these scopes:
+  - In Google Cloud Console, enable the **Google Calendar API** and configure the OAuth consent screen.
+  - **Testing mode 7-day refresh-token expiry warning:** If the OAuth consent screen stays in **Testing** mode, add **both couple Google email accounts as Test Users** (or publish the app to **In Production**). Google expires refresh tokens issued in Testing mode after **7 days** — if that happens, simply open `/app/hub/agenda` and click **`"Reconectar Google Agenda"`** to renew the authorization.
+  - Configure strictly these OAuth scopes (matching `apps/api/src/services/google-calendar.client.ts`):
     - `https://www.googleapis.com/auth/calendar.calendarlist.readonly`
     - `https://www.googleapis.com/auth/calendar.freebusy`
     - `https://www.googleapis.com/auth/calendar.events`
+    - `https://www.googleapis.com/auth/userinfo.email`
   - Add the exact Authorized Redirect URI:
     - `https://nos.tccodes.com.br/api/calendar/google/callback`
   - Set `GOOGLE_REDIRECT_URI=https://nos.tccodes.com.br/api/calendar/google/callback` in `.env`.
+- **Web Push / VAPID (`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`)**
+  - Generated via `docker compose run --rm --no-deps app npm run generate-vapid` in Section 2.
+- **OwnTracks HTTP Tokens (`OWNTRACKS_TOKEN_THIAGO`, `OWNTRACKS_TOKEN_NATHALY`)**
+  - Individual per-partner bearer tokens generated in Section 2. Used both to authenticate OwnTracks HTTP uploads and to embed credentials inside the downloadable `.otrc` configuration files.
 - **Android PWAPK / TWA Digital Asset Links (`ANDROID_ASSETLINKS_JSON`, optional)**
   - Only required when wrapping the PWA as an Android Trusted Web Activity (e.g., Thiago's Galaxy S PWAPK).
   - Leave empty (`ANDROID_ASSETLINKS_JSON=`) otherwise (`/.well-known/assetlinks.json` returns `404` when unset).
@@ -126,7 +132,7 @@ Phase 0 boots and authenticates without external API keys, but `.env` reserves t
 
 ## 4. Build, Migrate, Seed, and Start
 
-Start PostgreSQL and the `app` container, wait for healthchecks, apply Drizzle migrations, and idempotently seed the two couple accounts and `couple_settings` singleton (`id=1`):
+Start PostgreSQL and the `app` container, wait for healthchecks, apply all 4 Drizzle SQL migrations (`0000`..`0003`), and run the idempotent seed script:
 
 ```bash
 docker compose up -d --build
@@ -134,14 +140,22 @@ docker compose up -d --build
 # Check container health (wait until both postgres and app report "healthy")
 docker compose ps
 
-# Apply SQL migrations from /app/apps/api/drizzle
+# Apply all 4 SQL migrations from /app/apps/api/drizzle:
+#   - 0000_init.sql
+#   - 0001_phase1_memories.sql
+#   - 0002_phase2_realtime_push_location.sql
+#   - 0003_phase3_gemini_sac_calendar_goals.sql
 docker compose exec -T app npm run db:migrate
 
-# Idempotently seed Thiago & Nathaly accounts and couple_settings (id=1)
+# Idempotently seed:
+#   - Users "thiago" and "nathaly" (only when absent)
+#   - Singleton couple_settings (id=1)
+#   - 6 built-in Neon Suave preset avatar frames
+#   - 4 default quick notification presets
 docker compose exec -T app npm run db:seed
 ```
 
-After seeding completes cleanly, you may clear `SEED_THIAGO_PASSWORD` and `SEED_NATHALY_PASSWORD` from `.env` (leave them empty; subsequent `db:seed` runs skip users that already exist).
+After seeding completes cleanly, clear `SEED_THIAGO_PASSWORD` and `SEED_NATHALY_PASSWORD` from `.env` (leave both empty; subsequent `db:seed` runs skip users that already exist).
 
 ---
 
@@ -156,20 +170,37 @@ docker compose ps
 # 2. Public HTTPS health endpoint (must return HTTP 200 and {"status":"ok","db":"up",...})
 curl -fsS -w "\nHTTP %{http_code}\n" https://nos.tccodes.com.br/api/health
 
-# 3. Protected endpoint without session cookie (must return HTTP 401)
-STATUS=$(curl -sS -o /dev/null -w "%{http_code}" https://nos.tccodes.com.br/api/auth/me)
-test "$STATUS" -eq 401 && echo "OK: /api/auth/me returned 401" || (echo "FAIL: expected 401, got $STATUS" && exit 1)
+# 3. Baseline security headers (CSP, HSTS, X-Content-Type-Options)
+HEADERS=$(curl -fsSI https://nos.tccodes.com.br/api/health)
+echo "$HEADERS" | grep -iq '^content-security-policy:' && echo "OK: CSP header present" || (echo "FAIL: missing Content-Security-Policy" && exit 1)
+echo "$HEADERS" | grep -iq '^strict-transport-security:' && echo "OK: HSTS header present" || (echo "FAIL: missing Strict-Transport-Security" && exit 1)
+echo "$HEADERS" | grep -iq '^x-content-type-options:.*nosniff' && echo "OK: X-Content-Type-Options: nosniff" || (echo "FAIL: missing X-Content-Type-Options: nosniff" && exit 1)
 
-# 4. PWA Web App Manifest (must return HTTP 200)
-curl -fsS -o /dev/null -w "manifest.webmanifest HTTP %{http_code}\n" https://nos.tccodes.com.br/manifest.webmanifest
+# 4. Protected endpoints without session/bearer (each must return HTTP 401)
+for ENDPOINT in \
+  /api/auth/me \
+  /api/ideas \
+  /api/sac/tickets \
+  /api/calendar/month \
+  /api/widget/summary
+do
+  STATUS=$(curl -sS -o /dev/null -w "%{http_code}" "https://nos.tccodes.com.br${ENDPOINT}")
+  test "$STATUS" -eq 401 && echo "OK: ${ENDPOINT} returned 401" || (echo "FAIL: ${ENDPOINT} expected 401, got $STATUS" && exit 1)
+done
 
-# 5. Public landing page returns HTTP 200 with Open Graph tags
-curl -fsS https://nos.tccodes.com.br/ | grep -q 'property="og:title"' && echo "OK: og:title present"
+# 5. PWA assets (manifest and service worker must return HTTP 200)
+for ASSET in /manifest.webmanifest /sw.js; do
+  STATUS=$(curl -sS -o /dev/null -w "%{http_code}" "https://nos.tccodes.com.br${ASSET}")
+  test "$STATUS" -eq 200 && echo "OK: ${ASSET} returned 200" || (echo "FAIL: ${ASSET} expected 200, got $STATUS" && exit 1)
+done
 
-# 6. Optional: Android Digital Asset Links (404 when unset, 200 when configured)
+# 6. Public landing page returns HTTP 200 with Open Graph tags
+curl -fsS https://nos.tccodes.com.br/ | grep -q 'property="og:title"' && echo "OK: og:title present" || (echo "FAIL: missing og:title" && exit 1)
+
+# 7. Optional: Android Digital Asset Links (404 when unset, 200 when configured)
 curl -sS -o /dev/null -w "assetlinks.json HTTP %{http_code}\n" https://nos.tccodes.com.br/.well-known/assetlinks.json
 
-# 7. Inspect recent logs for errors
+# 8. Inspect recent logs for errors
 docker compose logs --tail=50 app
 ```
 
@@ -236,3 +267,13 @@ docker compose run --rm --no-deps --user 0 --entrypoint sh \
 docker compose up -d app
 curl -fsS https://nos.tccodes.com.br/api/health
 ```
+
+---
+
+## 7. Post-Deploy Mobile Setup
+
+After signing in on each device, finish the one-time setup inside the app:
+
+- **PWA & Web Push (`/app/hub/notificacoes`)** — On **iPhone 17 Pro**, open `https://nos.tccodes.com.br` in Safari, choose **Adicionar à Tela de Início**, launch **Nós** from the Home Screen, and enable push notifications in `/app/hub/notificacoes`. On **Samsung Galaxy S**, install the PWA (or PWAPK/TWA) and enable push notifications on the same page.
+- **OwnTracks Location (`/app/mapa`)** — Download each partner's individual `.otrc` configuration file from `/app/mapa` and import it into OwnTracks on **iPhone 17 Pro** and **Samsung Galaxy S**. On Android, set app battery optimization to **"Bateria: Sem restrições"** so background geofencing stays reliable.
+- **Google Calendar (`/app/hub/agenda`)** — Connect each partner's Google account via OAuth in `/app/hub/agenda` and pick the calendars used for `freeBusy` availability and couple-event dual sync.

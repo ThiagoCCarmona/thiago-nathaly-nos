@@ -5,6 +5,7 @@ dist/
 uploads/
 backups/
 .superpowers/
+.impeccable/
 coverage/
 *.tsbuildinfo
 
