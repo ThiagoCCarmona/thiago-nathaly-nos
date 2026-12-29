@@ -11,6 +11,7 @@ import {
 } from '@nos/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { ptBrRateLimitErrorResponseBuilder } from '../lib/rate-limit.js';
 import { requireAuth } from '../plugins/auth.plugin.js';
 import {
   GeminiConfigError,
@@ -51,7 +52,10 @@ export async function ideasRoutes(
   app: FastifyInstance,
   opts: IdeasRoutesOptions,
 ): Promise<void> {
-  await app.register(rateLimit, { global: false });
+  await app.register(rateLimit, {
+    global: false,
+    errorResponseBuilder: ptBrRateLimitErrorResponseBuilder,
+  });
 
   const generateRateLimiter = app.rateLimit({
     max: opts.generateRateLimit?.max ?? 10,

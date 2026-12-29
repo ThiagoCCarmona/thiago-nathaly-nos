@@ -167,4 +167,56 @@ describe('AuthService', () => {
       authService.resetPassword('thiago', 'new-password-123'),
     ).rejects.toThrow(/thiago/i);
   });
+
+  it('cleanupExpiredSessions deletes sessions at or before cutoff while keeping active sessions valid', async () => {
+    let nowMs = Date.parse('2026-01-01T12:00:00.000Z');
+    const repo = createInMemoryAuthRepository();
+    const authService = createAuthService(repo, { now: () => new Date(nowMs) });
+
+    await authService.seedCoupleUsers({
+      thiago: 'thiago-secret-123',
+      nathaly: 'nathaly-secret-456',
+    });
+
+    // Session 1 created at T=0 -> expires at T+30d
+    const expiredSession = await authService.authenticate(
+      'thiago',
+      'thiago-secret-123',
+    );
+    expect(expiredSession).not.toBeNull();
+
+    // Session 2 created at T=5d -> expires at T+35d (exact cutoff boundary)
+    nowMs += 5 * DAY_MS;
+    const boundarySession = await authService.authenticate(
+      'nathaly',
+      'nathaly-secret-456',
+    );
+    expect(boundarySession).not.toBeNull();
+
+    // Session 3 created at T=10d -> expires at T+40d (remains active)
+    nowMs += 5 * DAY_MS;
+    const activeSession = await authService.authenticate(
+      'thiago',
+      'thiago-secret-123',
+    );
+    expect(activeSession).not.toBeNull();
+
+    const cutoff = new Date(boundarySession!.expiresAt.getTime());
+    const deletedCount = await authService.cleanupExpiredSessions(cutoff);
+    expect(deletedCount).toBe(2);
+    expect(repo.getSessions()).toHaveLength(1);
+
+    // Repeating cleanup at the same cutoff is a no-op.
+    expect(await authService.cleanupExpiredSessions(cutoff)).toBe(0);
+
+    // Active session remains valid; expired and boundary sessions are gone.
+    expect(await authService.validateSession(expiredSession!.rawToken)).toBeNull();
+    expect(await authService.validateSession(boundarySession!.rawToken)).toBeNull();
+    expect(await authService.validateSession(activeSession!.rawToken)).not.toBeNull();
+
+    // Default cutoff uses the service clock.
+    nowMs = activeSession!.expiresAt.getTime() + 1;
+    expect(await authService.cleanupExpiredSessions()).toBe(1);
+    expect(repo.getSessions()).toHaveLength(0);
+  });
 });

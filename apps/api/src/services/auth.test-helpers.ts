@@ -102,6 +102,18 @@ export function createInMemoryAuthRepository(): InMemoryAuthRepository {
       }
     },
 
+    async deleteExpiredSessions(now: Date): Promise<number> {
+      const cutoffMs = now.getTime();
+      let deleted = 0;
+      for (const [tokenHash, session] of sessionsByTokenHash.entries()) {
+        if (session.expiresAt.getTime() <= cutoffMs) {
+          sessionsByTokenHash.delete(tokenHash);
+          deleted += 1;
+        }
+      }
+      return deleted;
+    },
+
     async resetPasswordAndRevokeSessions(
       username: CoupleUsername,
       passwordHash: string,

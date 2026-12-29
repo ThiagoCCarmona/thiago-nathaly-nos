@@ -2,6 +2,7 @@ import rateLimit from '@fastify/rate-limit';
 import { loginRequestSchema } from '@nos/shared';
 import type { FastifyInstance } from 'fastify';
 import type { AppEnv } from '../config/env.js';
+import { ptBrRateLimitErrorResponseBuilder } from '../lib/rate-limit.js';
 import {
   clearSessionCookie,
   requireAuth,
@@ -30,7 +31,10 @@ export async function authRoutes(
   app: FastifyInstance,
   opts: AuthRoutesOptions,
 ): Promise<void> {
-  await app.register(rateLimit, { global: false });
+  await app.register(rateLimit, {
+    global: false,
+    errorResponseBuilder: ptBrRateLimitErrorResponseBuilder,
+  });
 
   const loginRateLimit = {
     max: opts.rateLimit?.max ?? 5,

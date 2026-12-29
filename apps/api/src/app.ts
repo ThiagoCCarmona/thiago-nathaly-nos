@@ -3,6 +3,7 @@ import { APP_DOMAIN } from '@nos/shared';
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { AppEnv } from './config/env.js';
 import { authPlugin } from './plugins/auth.plugin.js';
+import { securityHeadersPlugin } from './plugins/security-headers.plugin.js';
 import { authRoutes } from './routes/auth.routes.js';
 import { avatarRoutes } from './routes/avatar.routes.js';
 import { calendarRoutes } from './routes/calendar.routes.js';
@@ -99,6 +100,9 @@ export function buildApp(opts: BuildAppOptions): FastifyInstance {
         : false),
   });
 
+  app.register(securityHeadersPlugin, {
+    env: opts.env,
+  });
   app.register(authPlugin, {
     env: opts.env,
     authService: opts.authService,

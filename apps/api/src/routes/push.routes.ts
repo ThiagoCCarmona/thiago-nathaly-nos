@@ -8,6 +8,7 @@ import {
 } from '@nos/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { ptBrRateLimitErrorResponseBuilder } from '../lib/rate-limit.js';
 import { requireAuth } from '../plugins/auth.plugin.js';
 import { isUuid } from '../services/media.service.js';
 import {
@@ -36,7 +37,10 @@ export async function pushRoutes(
   app: FastifyInstance,
   opts: PushRoutesOptions,
 ): Promise<void> {
-  await app.register(rateLimit, { global: false });
+  await app.register(rateLimit, {
+    global: false,
+    errorResponseBuilder: ptBrRateLimitErrorResponseBuilder,
+  });
 
   const sendRateLimiter = app.rateLimit({
     max: opts.rateLimit?.max ?? 30,

@@ -62,6 +62,8 @@ import {
   createWidgetService,
 } from './services/widget.service.js';
 
+const SESSION_CLEANUP_INTERVAL_MS = 6 * 60 * 60 * 1000;
+
 async function start(): Promise<void> {
   const env = loadEnv();
   const { db, pool } = createDb(env.DATABASE_URL);
@@ -161,12 +163,17 @@ async function start(): Promise<void> {
     webDistDir,
   });
 
+  let sessionCleanupTimer: NodeJS.Timeout | undefined;
   let shuttingDown = false;
   const shutdown = async (signal: string) => {
     if (shuttingDown) {
       return;
     }
     shuttingDown = true;
+    if (sessionCleanupTimer) {
+      clearInterval(sessionCleanupTimer);
+      sessionCleanupTimer = undefined;
+    }
     app.log.info(`Received ${signal}, shutting down gracefully...`);
     try {
       await app.close();
@@ -183,6 +190,18 @@ async function start(): Promise<void> {
   });
 
   await app.listen({ port: env.PORT, host: '0.0.0.0' });
+
+  const runSessionCleanup = () => {
+    void authService.cleanupExpiredSessions().catch((err: unknown) => {
+      app.log.warn({ err }, 'Expired session cleanup failed');
+    });
+  };
+  runSessionCleanup();
+  sessionCleanupTimer = setInterval(
+    runSessionCleanup,
+    SESSION_CLEANUP_INTERVAL_MS,
+  );
+  sessionCleanupTimer.unref();
 }
 
 start().catch((err: unknown) => {

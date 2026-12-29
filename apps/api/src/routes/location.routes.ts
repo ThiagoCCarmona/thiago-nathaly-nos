@@ -6,6 +6,7 @@ import {
   type CoupleUsername,
 } from '@nos/shared';
 import type { FastifyInstance } from 'fastify';
+import { ptBrRateLimitErrorResponseBuilder } from '../lib/rate-limit.js';
 import { requireAuth } from '../plugins/auth.plugin.js';
 import {
   LocationConfigError,
@@ -63,7 +64,10 @@ export async function locationRoutes(
   app: FastifyInstance,
   opts: LocationRoutesOptions,
 ): Promise<void> {
-  await app.register(rateLimit, { global: false });
+  await app.register(rateLimit, {
+    global: false,
+    errorResponseBuilder: ptBrRateLimitErrorResponseBuilder,
+  });
 
   const owntracksLimiter = app.rateLimit({
     max: opts.owntracksRateLimit?.max ?? 120,

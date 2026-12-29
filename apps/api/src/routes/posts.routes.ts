@@ -4,6 +4,7 @@ import { createPostSchema, updatePostSchema } from '@nos/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { AppEnv } from '../config/env.js';
+import { ptBrRateLimitErrorResponseBuilder } from '../lib/rate-limit.js';
 import { requireAuth, resolveAuth } from '../plugins/auth.plugin.js';
 import { isUuid } from '../services/media.service.js';
 import {
@@ -34,7 +35,10 @@ export async function postsRoutes(
   app: FastifyInstance,
   opts: PostsRoutesOptions,
 ): Promise<void> {
-  await app.register(rateLimit, { global: false });
+  await app.register(rateLimit, {
+    global: false,
+    errorResponseBuilder: ptBrRateLimitErrorResponseBuilder,
+  });
 
   const likeRateLimit = {
     max: opts.rateLimit?.max ?? 30,

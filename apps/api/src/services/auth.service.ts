@@ -5,7 +5,7 @@ import {
   type AuthUser,
   type CoupleUsername,
 } from '@nos/shared';
-import { eq } from 'drizzle-orm';
+import { eq, lte } from 'drizzle-orm';
 import type { AppDatabase } from '../db/client.js';
 import { sessions, users } from '../db/schema.js';
 import * as cryptoLib from '../lib/crypto.js';
@@ -63,6 +63,7 @@ export interface AuthRepository {
   updateSessionExpiry(sessionId: string, expiresAt: Date): Promise<void>;
   deleteSessionByTokenHash(tokenHash: string): Promise<void>;
   deleteAllSessionsForUser(userId: string): Promise<void>;
+  deleteExpiredSessions(now: Date): Promise<number>;
   resetPasswordAndRevokeSessions(
     username: CoupleUsername,
     passwordHash: string,
@@ -82,6 +83,7 @@ export interface AuthService {
     rawToken: string,
   ): Promise<{ user: AuthUser; expiresAt: Date; renewed: boolean } | null>;
   logout(rawToken: string): Promise<void>;
+  cleanupExpiredSessions(now?: Date): Promise<number>;
   resetPassword(username: CoupleUsername, newPassword: string): Promise<void>;
 }
 
@@ -234,6 +236,14 @@ export function createPgAuthRepository(db: AppDatabase): AuthRepository {
       await db.delete(sessions).where(eq(sessions.userId, userId));
     },
 
+    async deleteExpiredSessions(now: Date): Promise<number> {
+      const deleted = await db
+        .delete(sessions)
+        .where(lte(sessions.expiresAt, now))
+        .returning({ id: sessions.id });
+      return deleted.length;
+    },
+
     async resetPasswordAndRevokeSessions(
       username: CoupleUsername,
       passwordHash: string,
@@ -364,6 +374,10 @@ export function createAuthService(
         return;
       }
       await repo.deleteSessionByTokenHash(cryptoLib.hashToken(rawToken));
+    },
+
+    async cleanupExpiredSessions(cutoff?: Date): Promise<number> {
+      return repo.deleteExpiredSessions(cutoff ?? now());
     },
 
     async resetPassword(

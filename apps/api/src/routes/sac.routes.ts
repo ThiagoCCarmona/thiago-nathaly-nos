@@ -9,6 +9,7 @@ import {
 } from '@nos/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { ptBrRateLimitErrorResponseBuilder } from '../lib/rate-limit.js';
 import { requireAuth } from '../plugins/auth.plugin.js';
 import {
   GeminiConfigError,
@@ -45,7 +46,10 @@ export async function sacRoutes(
   app: FastifyInstance,
   opts: SacRoutesOptions,
 ): Promise<void> {
-  await app.register(rateLimit, { global: false });
+  await app.register(rateLimit, {
+    global: false,
+    errorResponseBuilder: ptBrRateLimitErrorResponseBuilder,
+  });
 
   const rateLimitConfig = {
     max: opts.aiRateLimit?.max ?? 10,
