@@ -1158,6 +1158,8 @@ describe('MapaPage', () => {
       value: revokeObjectUrlMock,
     });
 
+    const setTimeoutSpy = vi.spyOn(window, 'setTimeout');
+
     let capturedDownloadAttr: string | null = null;
     const anchorClickSpy = vi
       .spyOn(HTMLAnchorElement.prototype, 'click')
@@ -1215,6 +1217,18 @@ describe('MapaPage', () => {
       expect(createObjectUrlMock).toHaveBeenCalledTimes(1);
       expect(anchorClickSpy).toHaveBeenCalledTimes(1);
       expect(capturedDownloadAttr).toBe('nos-thiago.otrc');
+      // Must NOT revoke synchronously (breaks iOS Safari / WebKit blob downloads).
+      expect(revokeObjectUrlMock).not.toHaveBeenCalled();
+
+      const revokeTimerCall = setTimeoutSpy.mock.calls.find(
+        ([, delay]) => delay === 10_000,
+      );
+      expect(revokeTimerCall).toBeDefined();
+      const revokeCallback = revokeTimerCall?.[0];
+      expect(typeof revokeCallback).toBe('function');
+      if (typeof revokeCallback === 'function') {
+        revokeCallback();
+      }
       expect(revokeObjectUrlMock).toHaveBeenCalledWith(
         'blob:http://localhost/otrc-1',
       );

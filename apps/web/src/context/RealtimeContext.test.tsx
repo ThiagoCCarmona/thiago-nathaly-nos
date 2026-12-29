@@ -394,4 +394,50 @@ describe('RealtimeContext', () => {
     });
     expect(MockWebSocket.instances).toHaveLength(countAfterUnmount);
   });
+
+  it('ignores late onclose from a replaced CLOSED socket so the newly woken socket stays open', async () => {
+    mockAuthFetch();
+    render(
+      <AuthProvider>
+        <RealtimeProvider>
+          <Harness />
+        </RealtimeProvider>
+      </AuthProvider>,
+    );
+
+    await flushMicrotasks();
+    expect(MockWebSocket.instances).toHaveLength(1);
+    const staleSocket = MockWebSocket.instances[0]!;
+    const staleOnClose = staleSocket.onclose;
+    expect(typeof staleOnClose).toBe('function');
+
+    // Simulate OS sleep marking readyState=CLOSED before delivering onclose.
+    staleSocket.readyState = 3;
+
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+    });
+    expect(MockWebSocket.instances).toHaveLength(2);
+    const replacementSocket = MockWebSocket.instances[1]!;
+
+    // Old socket's handler was detached during replacement.
+    expect(staleSocket.onclose).toBeNull();
+
+    act(() => {
+      replacementSocket.triggerOpen();
+    });
+    expect(screen.getByTestId('ws-status')).toHaveTextContent('open');
+
+    // Even if a previously captured onclose callback fires late, replacement stays open.
+    act(() => {
+      staleOnClose?.({} as CloseEvent);
+    });
+    expect(screen.getByTestId('ws-status')).toHaveTextContent('open');
+    expect(replacementSocket.closeCalls).toBe(0);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(MockWebSocket.instances).toHaveLength(2);
+  });
 });

@@ -418,4 +418,21 @@ describe('App routing and auth guard', () => {
       expect.objectContaining({ method: 'DELETE' }),
     );
   });
+
+  it('resolves lazy-loaded private route (/app/hub/sac) cleanly through Suspense', async () => {
+    mockAuthMe(thiagoUser);
+
+    render(
+      <MemoryRouter initialEntries={['/app/hub/sac']}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    expect(
+      await screen.findByRole('heading', { name: /sac do casal/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('navigation', { name: /navegação principal/i }),
+    ).toBeInTheDocument();
+  });
 });

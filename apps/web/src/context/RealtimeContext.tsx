@@ -155,6 +155,14 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       if (disposed) {
         return;
       }
+      const previous = socketRef.current;
+      if (previous) {
+        previous.onopen = null;
+        previous.onmessage = null;
+        previous.onerror = null;
+        previous.onclose = null;
+        socketRef.current = null;
+      }
       setStatus('connecting');
 
       let socket: WebSocket;
@@ -177,7 +185,11 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       };
 
       socket.onmessage = (messageEvent) => {
-        if (disposed || typeof messageEvent.data !== 'string') {
+        if (
+          disposed ||
+          socketRef.current !== socket ||
+          typeof messageEvent.data !== 'string'
+        ) {
           return;
         }
         let rawJson: unknown;
@@ -204,9 +216,10 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       };
 
       socket.onclose = () => {
-        if (socketRef.current === socket) {
-          socketRef.current = null;
+        if (socketRef.current !== socket) {
+          return;
         }
+        socketRef.current = null;
         if (disposed) {
           return;
         }

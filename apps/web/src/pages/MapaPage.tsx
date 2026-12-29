@@ -1224,7 +1224,10 @@ export function MapaPage() {
         link.click();
       } finally {
         link.remove();
-        URL.revokeObjectURL(objectUrl);
+        // Defer revocation so iOS Safari / WebKit finishes reading the blob URL asynchronously.
+        window.setTimeout(() => {
+          URL.revokeObjectURL(objectUrl);
+        }, 10_000);
       }
     } catch {
       if (isMountedRef.current) {
