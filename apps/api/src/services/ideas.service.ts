@@ -18,7 +18,7 @@ import {
 import { and, asc, desc, eq, inArray, ne, or, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import type { AppDatabase } from '../db/client.js';
-import { ideas, users } from '../db/schema.js';
+import { coupleEvents, ideas, users } from '../db/schema.js';
 import type { GeminiService } from './gemini.service.js';
 import { isUuid } from './media.service.js';
 
@@ -447,8 +447,9 @@ export function createPgIdeasRepository(db: AppDatabase): IdeasRepository {
           viewerUserId,
         });
 
+        const now = new Date();
         const updates: Partial<typeof ideas.$inferInsert> = {
-          updatedAt: new Date(),
+          updatedAt: now,
         };
         if (patch.category !== undefined) updates.category = patch.category;
         if (patch.title !== undefined) updates.title = patch.title;
@@ -469,6 +470,13 @@ export function createPgIdeasRepository(db: AppDatabase): IdeasRepository {
           .update(ideas)
           .set(updates)
           .where(and(eq(ideas.id, id), visibleToViewer(viewerUserId)));
+
+        if (!existing.isSecret && mergedIsSecret) {
+          await tx
+            .update(coupleEvents)
+            .set({ linkedIdeaId: null, updatedAt: now })
+            .where(eq(coupleEvents.linkedIdeaId, id));
+        }
 
         return findIdeaJoinedByWhere(
           tx,

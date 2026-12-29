@@ -789,7 +789,9 @@ export function AgendaPage() {
               size={15}
               strokeWidth={1.75}
               aria-hidden="true"
-              className={monthLoading ? 'animate-spin' : ''}
+              className={
+                monthLoading ? 'animate-spin motion-reduce:animate-none' : ''
+              }
             />
             <span>Atualizar disponibilidade</span>
           </button>

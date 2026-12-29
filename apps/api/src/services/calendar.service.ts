@@ -231,7 +231,7 @@ export interface CalendarServiceOptions {
   findAccessibleIdeaById?: (
     id: string,
     viewerUserId: string,
-  ) => Promise<{ id: string } | null>;
+  ) => Promise<{ id: string; isSecret?: boolean } | null>;
   now?: () => Date;
 }
 
@@ -1074,6 +1074,11 @@ export function createCalendarService(
         'Ideia vinculada inválida ou inacessível',
       );
     }
+    if (found.isSecret === true) {
+      throw new CalendarValidationError(
+        'Ideias secretas não podem ser vinculadas à agenda compartilhada',
+      );
+    }
   }
 
   async function notifyPartnerSafely(
@@ -1227,6 +1232,7 @@ export function createCalendarService(
       const currentIntegration = currentEntry?.integration ?? null;
 
       let calendars: GoogleCalendarListItem[] = [];
+      let calendarsError = false;
       if (currentIntegration && configured) {
         try {
           const refreshToken = decryptSecret(
@@ -1236,6 +1242,7 @@ export function createCalendarService(
           calendars = await googleClient.listCalendars(refreshToken);
         } catch {
           calendars = [];
+          calendarsError = true;
         }
       }
 
@@ -1245,6 +1252,7 @@ export function createCalendarService(
         targetCalendarId: currentIntegration?.targetCalendarId ?? null,
         freebusyCalendarIds: currentIntegration?.freebusyCalendarIds ?? [],
         calendars,
+        calendarsError,
         windows,
       };
     },

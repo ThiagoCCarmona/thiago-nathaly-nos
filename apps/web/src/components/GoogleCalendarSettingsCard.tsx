@@ -453,7 +453,47 @@ export function GoogleCalendarSettingsCard({
             )}
           </div>
 
-          {isConnected && status.calendars.length > 0 ? (
+          {isConnected && (status.calendarsError || status.calendars.length === 0) ? (
+            <div
+              role="alert"
+              className="flex flex-col gap-3 rounded-[12px] border border-[rgba(250,250,252,0.28)] bg-[var(--nos-elevated)] px-3.5 py-3 text-[14px] leading-[1.45] text-[var(--nos-ink-primary)]"
+            >
+              <div className="flex items-start gap-2.5">
+                <AlertCircle
+                  size={18}
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                  className="mt-0.5 shrink-0"
+                />
+                <span>
+                  Não foi possível carregar suas agendas do Google. A autorização
+                  pode ter expirado — tente novamente ou reconecte sua conta.
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onRetry}
+                  className="nos-btn-secondary"
+                >
+                  Tentar novamente
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleConnect()}
+                  disabled={connecting || !status.configured}
+                  className="nos-btn-secondary border-[rgba(250,250,252,0.32)]"
+                >
+                  <Link2 size={16} strokeWidth={1.75} aria-hidden="true" />
+                  <span>
+                    {connecting
+                      ? 'Abrindo autorização...'
+                      : 'Reconectar Google Agenda'}
+                  </span>
+                </button>
+              </div>
+            </div>
+          ) : isConnected && status.calendars.length > 0 ? (
             <form
               onSubmit={(e) => void handleSavePreferences(e)}
               className="flex flex-col gap-3.5 border-t border-[var(--nos-border-subtle)] pt-5"

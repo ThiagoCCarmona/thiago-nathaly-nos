@@ -272,11 +272,13 @@ export function GoalsSection() {
     setActionError(null);
     setBusyGoalId(goal.id);
     try {
+      const nextSortOrder =
+        Math.max(-1, ...goal.steps.map((step) => step.sortOrder)) + 1;
       const updated = await apiFetch<GoalDto>(`/api/goals/${goal.id}/steps`, {
         method: 'POST',
         body: JSON.stringify({
           title,
-          sortOrder: goal.steps.length,
+          sortOrder: nextSortOrder,
         }),
       });
       setGoals((prev) =>

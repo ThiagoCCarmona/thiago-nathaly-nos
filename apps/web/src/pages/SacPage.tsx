@@ -54,6 +54,15 @@ const SAC_CATEGORIES = Object.keys(SAC_CATEGORY_LABELS) as SacCategory[];
 const SAC_SEVERITIES = Object.keys(SAC_SEVERITY_LABELS) as SacSeverity[];
 const SAC_STATUSES = Object.keys(SAC_STATUS_LABELS) as SacStatus[];
 
+const SAC_MISSING_FIELD_LABELS: Record<string, string> = {
+  category: 'categoria',
+  severity: 'gravidade',
+  summary: 'resumo',
+  details: 'detalhes do ocorrido',
+  expectedResolution: 'resolução esperada',
+  incidentDate: 'data do ocorrido',
+};
+
 interface DraftFormState {
   category: SacCategory;
   severity: SacSeverity;
@@ -325,21 +334,24 @@ export function SacPage() {
     const priorTurns = turns;
     const priorDraftSource = draftSource;
     const userTurn: SacTriageTurn = { role: 'user', content: trimmed };
-    const nextTurns = [...priorTurns, userTurn].slice(-24);
+    const sliced = [...priorTurns, userTurn].slice(-24);
+    while (sliced.length > 0 && sliced[0]?.role === 'assistant') {
+      sliced.shift();
+    }
 
     setTriageError(null);
     setSubmitTicketError(null);
     setTriageLoading(true);
     setTriageInput('');
-    setTurns(nextTurns);
+    setTurns(sliced);
 
     try {
       const res = await apiFetch<SacTriageResponseDto>('/api/sac/triage', {
         method: 'POST',
-        body: JSON.stringify({ turns: nextTurns }),
+        body: JSON.stringify({ turns: sliced }),
       });
       if (!mountedRef.current || seq !== triageSeqRef.current) return;
-      setTurns([...nextTurns, { role: 'assistant', content: res.reply }]);
+      setTurns([...sliced, { role: 'assistant', content: res.reply }]);
       setMissingFields(res.missingFields);
       if (res.readyToConfirm && res.draft) {
         setDraftForm(draftToFormState(res.draft));
@@ -640,7 +652,10 @@ export function SacPage() {
               {missingFields.length > 0 && draftSource === null ? (
                 <p className="m-0 text-[13px] text-[var(--nos-blue-text)]">
                   Campos pendentes para finalizar o protocolo:{' '}
-                  {missingFields.join(', ')}.
+                  {missingFields
+                    .map((field) => SAC_MISSING_FIELD_LABELS[field] ?? field)
+                    .join(', ')}
+                  .
                 </p>
               ) : null}
 

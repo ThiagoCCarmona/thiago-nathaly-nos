@@ -56,6 +56,7 @@ export async function ideasRoutes(
   const generateRateLimiter = app.rateLimit({
     max: opts.generateRateLimit?.max ?? 10,
     timeWindow: opts.generateRateLimit?.timeWindow ?? '1 minute',
+    keyGenerator: (request) => request.authUser?.id ?? request.ip,
   });
 
   app.get(

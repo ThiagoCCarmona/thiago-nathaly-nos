@@ -370,4 +370,81 @@ describe('GeminiService', () => {
       }),
     ).rejects.toBeInstanceOf(GeminiUnavailableError);
   });
+
+  it('strips leading assistant/model turns, rejects all-assistant triage, normalizes null draft readiness, and drops >2048-char URLs', async () => {
+    const generateContentFn = vi
+      .fn<GeminiGenerateContentFn>()
+      .mockResolvedValueOnce({
+        text: JSON.stringify({
+          reply: 'Entendido, continuando a triagem.',
+          readyToConfirm: true,
+          missingFields: [],
+          draft: null,
+        }),
+      })
+      .mockResolvedValueOnce({
+        text: JSON.stringify({
+          suggestions: [
+            {
+              title: 'Restaurante Longo',
+              notes: 'URL longa demais',
+              neighborhood: 'Centro',
+              budgetTier: '$$',
+              tags: ['jantar'],
+              url: `https://exemplo.com/${'a'.repeat(2050)}`,
+              sources: [
+                {
+                  title: 'Fonte Longa',
+                  url: `https://fonte.exemplo.com/${'b'.repeat(2050)}`,
+                },
+              ],
+            },
+          ],
+        }),
+      });
+
+    const service = createGeminiService({
+      env: { GEMINI_API_KEY: 'test-key', GEMINI_MODEL: 'gemini-2.5-flash' },
+      generateContentFn,
+    });
+
+    const turns = Array.from({ length: 25 }, (_, i) => ({
+      role: (i % 2 === 0 ? 'assistant' : 'user') as 'assistant' | 'user',
+      content: `Mensagem ${i + 1}`,
+    }));
+
+    const result = await service.runSacTriageTurn({
+      complainantDisplayName: 'Nathaly',
+      respondentDisplayName: 'Thiago',
+      turns,
+      todayIsoDate: '2026-12-28',
+    });
+
+    const contents = generateContentFn.mock.calls[0]?.[0].contents as Array<{
+      role: string;
+      parts: Array<{ text: string }>;
+    }>;
+    expect(contents[0]?.role).toBe('user');
+    expect(contents[0]?.parts[0]?.text).toBe('Mensagem 2');
+    expect(contents).toHaveLength(24);
+    expect(result.readyToConfirm).toBe(false);
+    expect(result.draft).toBeNull();
+
+    await expect(
+      service.runSacTriageTurn({
+        complainantDisplayName: 'Nathaly',
+        respondentDisplayName: 'Thiago',
+        turns: [{ role: 'assistant', content: 'Apenas resposta do modelo' }],
+        todayIsoDate: '2026-12-28',
+      }),
+    ).rejects.toBeInstanceOf(GeminiUnavailableError);
+
+    const food = await service.generateFoodSuggestions({
+      regionCity: 'São Paulo - SP',
+      existingTitles: [],
+      existingTags: [],
+    });
+    expect(food.suggestions[0]?.url).toBeNull();
+    expect(food.suggestions[0]?.sources).toEqual([]);
+  });
 });

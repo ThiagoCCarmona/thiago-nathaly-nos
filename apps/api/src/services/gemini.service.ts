@@ -227,8 +227,10 @@ function deriveTitleFromUrl(url: string): string {
 function sanitizeUrlOrNull(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
-  if (!trimmed || !isSafeHttpUrl(trimmed)) return null;
-  return trimmed.slice(0, 2048);
+  if (!trimmed || trimmed.length > 2048 || !isSafeHttpUrl(trimmed)) {
+    return null;
+  }
+  return trimmed;
 }
 
 function sanitizeSources(rawSources: unknown): GroundingSource[] {
@@ -535,7 +537,21 @@ export function createGeminiService(opts: GeminiServiceOptions): GeminiService {
     async runSacTriageTurn(
       input: GeminiSacTriageInput,
     ): Promise<SacTriageResponseDto> {
-      const contents: Content[] = input.turns.map((turn) => ({
+      let firstUserIndex = 0;
+      while (
+        firstUserIndex < input.turns.length &&
+        input.turns[firstUserIndex]?.role === 'assistant'
+      ) {
+        firstUserIndex += 1;
+      }
+      const sanitizedTurns = input.turns.slice(firstUserIndex);
+      if (sanitizedTurns.length === 0) {
+        throw new GeminiUnavailableError(
+          'Envie ao menos uma mensagem para iniciar a triagem.',
+        );
+      }
+
+      const contents: Content[] = sanitizedTurns.map((turn) => ({
         role: turn.role === 'assistant' ? 'model' : 'user',
         parts: [{ text: turn.content }],
       }));
@@ -563,6 +579,9 @@ export function createGeminiService(opts: GeminiServiceOptions): GeminiService {
       const validated = sacTriageResponseSchema.safeParse(parsedJson);
       if (!validated.success) {
         throw new GeminiUnavailableError();
+      }
+      if (validated.data.readyToConfirm && !validated.data.draft) {
+        return { ...validated.data, readyToConfirm: false };
       }
       return validated.data;
     },

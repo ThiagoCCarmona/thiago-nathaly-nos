@@ -90,6 +90,7 @@ const baseGoogleStatus: GoogleCalendarStatusDto = {
     { id: 'primary', summary: 'Principal', primary: true },
     { id: 'work', summary: 'Trabalho', primary: false },
   ],
+  calendarsError: false,
   windows: {
     weekdayFreeStart: '18:00',
     weekdayFreeEnd: '23:00',
@@ -649,6 +650,7 @@ describe('AgendaPage', () => {
         { id: 'thiago@gmail.com', summary: 'Minha Agenda', primary: true },
         { id: 'work@group.calendar.google.com', summary: 'Trabalho', primary: false },
       ],
+      calendarsError: false,
       windows: baseGoogleStatus.windows,
     };
 
@@ -757,5 +759,58 @@ describe('AgendaPage', () => {
         return url === '/api/calendar/events' && init?.method === 'POST';
       }),
     ).toBe(false);
+  });
+
+  it('shows neutral fallback alert with retry and reconnect actions when connected Google calendars fail to load', async () => {
+    vi.setSystemTime(new Date('2026-12-15T15:00:00Z'));
+    let statusCalls = 0;
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async (input) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url === '/api/auth/me') return jsonResponse({ user: thiagoUser });
+        if (url.startsWith('/api/calendar/month')) return jsonResponse(baseMonth);
+        if (url === '/api/calendar/google/status') {
+          statusCalls += 1;
+          return jsonResponse({
+            ...baseGoogleStatus,
+            calendars: [],
+            calendarsError: true,
+          });
+        }
+        if (url === '/api/calendar/google/auth-url') {
+          return jsonResponse({ url: 'https://accounts.google.com/o/oauth2/auth' });
+        }
+        return new Response(null, { status: 404 });
+      });
+
+    const user = userEvent.setup();
+    renderAgenda();
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(
+      /não foi possível carregar suas agendas do google/i,
+    );
+    expect(alert.className).not.toMatch(/pink/i);
+
+    const retryButton = within(alert).getByRole('button', {
+      name: /tentar novamente/i,
+    });
+    const reconnectButton = within(alert).getByRole('button', {
+      name: /reconectar google agenda/i,
+    });
+
+    await user.click(retryButton);
+    await waitFor(() => {
+      expect(statusCalls).toBe(2);
+    });
+
+    await user.click(reconnectButton);
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledWith(
+        '/api/calendar/google/auth-url',
+        expect.anything(),
+      );
+    });
   });
 });

@@ -95,6 +95,7 @@ export function WidgetTokensCard() {
         body: JSON.stringify({ label: trimmed }),
       });
       if (!mountedRef.current) return;
+      setLoadError(null);
       setTokens((prev) => [res.token, ...prev]);
       setCreatedToken(res);
       setLabel('');

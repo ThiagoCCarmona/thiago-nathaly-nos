@@ -136,7 +136,7 @@ async function setupCalendarTestApp(
     findAccessibleIdeaById?: (
       id: string,
       viewerUserId: string,
-    ) => Promise<{ id: string } | null>;
+    ) => Promise<{ id: string; isSecret?: boolean } | null>;
     now?: () => Date;
   } = {},
 ) {
@@ -465,6 +465,7 @@ describe('calendar routes', () => {
     const status = statusRes.json<GoogleCalendarStatusDto>();
     expect(status.configured).toBe(true);
     expect(status.calendars).toHaveLength(2);
+    expect(status.calendarsError).toBe(false);
     expect(
       status.partners.find((p) => p.username === 'thiago'),
     ).toEqual({
@@ -1016,6 +1017,103 @@ describe('calendar routes', () => {
     expect([400, 404]).toContain(badPatch.statusCode);
     const unchanged = await calendarRepo.findEventById(created.id);
     expect(unchanged?.linkedIdeaId).toBe(accessibleIdeaId);
+
+    await app.close();
+  });
+
+  it('rejects owner linking their own secret gift idea (isSecret: true) on POST and PATCH with 400', async () => {
+    const ownerSecretIdeaId = randomUUID();
+    const sharedIdeaId = randomUUID();
+    const createEvent = vi.fn(async () => 'g-evt');
+    const findAccessibleIdeaById = vi.fn(
+      async (id: string, _viewerUserId: string) => {
+        if (id === ownerSecretIdeaId) {
+          return { id, isSecret: true };
+        }
+        if (id === sharedIdeaId) {
+          return { id, isSecret: false };
+        }
+        return null;
+      },
+    );
+
+    const { app, login, calendarRepo } = await setupCalendarTestApp({
+      googleOverrides: { createEvent },
+      findAccessibleIdeaById,
+    });
+    const thiagoCookie = await login('thiago', 'thiago-strong-password');
+
+    const badPost = await app.inject({
+      method: 'POST',
+      url: '/api/calendar/events',
+      headers: { cookie: thiagoCookie },
+      payload: {
+        title: 'Entrega surpresa',
+        startsAt: '2026-12-25T20:00:00.000Z',
+        endsAt: '2026-12-25T22:00:00.000Z',
+        allDay: false,
+        linkedIdeaId: ownerSecretIdeaId,
+      },
+    });
+    expect(badPost.statusCode).toBe(400);
+    expect(badPost.json<{ error: string }>().error).toBe(
+      'Ideias secretas não podem ser vinculadas à agenda compartilhada',
+    );
+    expect(createEvent).not.toHaveBeenCalled();
+
+    const goodPost = await app.inject({
+      method: 'POST',
+      url: '/api/calendar/events',
+      headers: { cookie: thiagoCookie },
+      payload: {
+        title: 'Jantar compartilhado',
+        startsAt: '2026-12-25T20:00:00.000Z',
+        endsAt: '2026-12-25T22:00:00.000Z',
+        allDay: false,
+        linkedIdeaId: sharedIdeaId,
+      },
+    });
+    expect(goodPost.statusCode).toBe(201);
+    const created = goodPost.json<{ event: CoupleEventDto }>().event;
+
+    const badPatch = await app.inject({
+      method: 'PATCH',
+      url: `/api/calendar/events/${created.id}`,
+      headers: { cookie: thiagoCookie },
+      payload: { linkedIdeaId: ownerSecretIdeaId },
+    });
+    expect(badPatch.statusCode).toBe(400);
+    expect(badPatch.json<{ error: string }>().error).toBe(
+      'Ideias secretas não podem ser vinculadas à agenda compartilhada',
+    );
+    const unchanged = await calendarRepo.findEventById(created.id);
+    expect(unchanged?.linkedIdeaId).toBe(sharedIdeaId);
+
+    await app.close();
+  });
+
+  it('returns calendarsError: true and empty calendars when Google listCalendars throws', async () => {
+    const listCalendars = vi.fn(async () => {
+      throw new Error('invalid_grant');
+    });
+    const { app, login, connectGoogle } = await setupCalendarTestApp({
+      googleOverrides: { listCalendars },
+    });
+    const thiagoCookie = await login('thiago', 'thiago-strong-password');
+    await connectGoogle('thiago', thiagoCookie, 'code-thiago');
+
+    const statusRes = await app.inject({
+      method: 'GET',
+      url: '/api/calendar/google/status',
+      headers: { cookie: thiagoCookie },
+    });
+    expect(statusRes.statusCode).toBe(200);
+    const status = statusRes.json<GoogleCalendarStatusDto>();
+    expect(status.calendars).toEqual([]);
+    expect(status.calendarsError).toBe(true);
+    expect(
+      status.partners.find((p) => p.username === 'thiago')?.connected,
+    ).toBe(true);
 
     await app.close();
   });

@@ -70,6 +70,8 @@ export function IdeasGeneratorPanel({
   const [targetUsername, setTargetUsername] = useState<CoupleUsername>(() =>
     defaultPartnerUsername(currentUsername),
   );
+  const [generatedTargetUsername, setGeneratedTargetUsername] =
+    useState<CoupleUsername>(() => defaultPartnerUsername(currentUsername));
 
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<{
@@ -100,8 +102,9 @@ export function IdeasGeneratorPanel({
       if (mood.trim()) payload.mood = mood.trim();
       if (setting.trim()) payload.setting = setting.trim();
     }
+    const requestTargetUsername = targetUsername;
     if (category === 'gift') {
-      payload.targetUsername = targetUsername;
+      payload.targetUsername = requestTargetUsername;
       if (style.trim()) payload.style = style.trim();
     }
 
@@ -110,6 +113,7 @@ export function IdeasGeneratorPanel({
         method: 'POST',
         body: JSON.stringify(payload),
       });
+      setGeneratedTargetUsername(requestTargetUsername);
       setResult(data);
       setSavedKeys({});
     } catch (err) {
@@ -151,7 +155,7 @@ export function IdeasGeneratorPanel({
           url: safeUrl,
           isSecret: effectiveCategory === 'gift' ? isSecret : false,
           targetUsername:
-            effectiveCategory === 'gift' ? targetUsername : null,
+            effectiveCategory === 'gift' ? generatedTargetUsername : null,
           source: 'gemini',
         }),
       });

@@ -623,6 +623,7 @@ export const googleCalendarStatusDtoSchema = z.object({
   targetCalendarId: z.string().nullable(),
   freebusyCalendarIds: z.array(z.string()),
   calendars: z.array(googleCalendarListItemSchema),
+  calendarsError: z.boolean().default(false),
   windows: coupleWindowSettingsSchema,
 });
 export type GoogleCalendarStatusDto = z.infer<typeof googleCalendarStatusDtoSchema>;
