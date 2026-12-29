@@ -1132,9 +1132,173 @@ describe('MapaPage', () => {
     ).toBeInTheDocument();
     expect(screen.getByText(/Bateria: Sem restrições/i)).toBeInTheDocument();
 
-    const downloadLink = screen.getByRole('link', { name: /\.otrc/i });
-    expect(downloadLink).toHaveAttribute('href', '/api/location/owntracks-config');
-    expect(downloadLink).toHaveAttribute('download', 'nos-thiago.otrc');
+    const downloadBtn = screen.getByRole('button', { name: /\.otrc/i });
+    expect(downloadBtn).toBeInTheDocument();
+  });
+
+  it('downloads .otrc via Blob fetch on 200 and revokes object URL without raw navigation', async () => {
+    const originalCreateObjectURL = Object.getOwnPropertyDescriptor(
+      URL,
+      'createObjectURL',
+    );
+    const originalRevokeObjectURL = Object.getOwnPropertyDescriptor(
+      URL,
+      'revokeObjectURL',
+    );
+    const createObjectUrlMock = vi.fn(() => 'blob:http://localhost/otrc-1');
+    const revokeObjectUrlMock = vi.fn();
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      writable: true,
+      value: createObjectUrlMock,
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      configurable: true,
+      writable: true,
+      value: revokeObjectUrlMock,
+    });
+
+    let capturedDownloadAttr: string | null = null;
+    const anchorClickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        capturedDownloadAttr = this.getAttribute('download');
+      });
+
+    try {
+      const fetchSpy = vi
+        .spyOn(globalThis, 'fetch')
+        .mockImplementation(async (input) => {
+          const url = typeof input === 'string' ? input : input.toString();
+          if (url === '/api/auth/me') {
+            return new Response(JSON.stringify({ user: thiagoUser }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            });
+          }
+          if (url === '/api/location/overview') {
+            return new Response(JSON.stringify(makeOverview()), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            });
+          }
+          if (url === '/api/avatars/profiles') {
+            return new Response(JSON.stringify({ profiles: avatarProfiles }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            });
+          }
+          if (url === '/api/location/owntracks-config') {
+            return new Response(JSON.stringify({ _type: 'configuration' }), {
+              status: 200,
+              headers: {
+                'Content-Type': 'application/json',
+                'Content-Disposition': 'attachment; filename="nos-thiago.otrc"',
+              },
+            });
+          }
+          return new Response(null, { status: 404 });
+        });
+
+      const user = userEvent.setup();
+      renderMapa();
+
+      const downloadBtn = await screen.findByRole('button', { name: /\.otrc/i });
+      await user.click(downloadBtn);
+
+      await waitFor(() => {
+        expect(fetchSpy).toHaveBeenCalledWith(
+          '/api/location/owntracks-config',
+          expect.objectContaining({ credentials: 'include' }),
+        );
+      });
+      expect(createObjectUrlMock).toHaveBeenCalledTimes(1);
+      expect(anchorClickSpy).toHaveBeenCalledTimes(1);
+      expect(capturedDownloadAttr).toBe('nos-thiago.otrc');
+      expect(revokeObjectUrlMock).toHaveBeenCalledWith(
+        'blob:http://localhost/otrc-1',
+      );
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    } finally {
+      if (originalCreateObjectURL) {
+        Object.defineProperty(URL, 'createObjectURL', originalCreateObjectURL);
+      } else {
+        Reflect.deleteProperty(URL, 'createObjectURL');
+      }
+      if (originalRevokeObjectURL) {
+        Object.defineProperty(URL, 'revokeObjectURL', originalRevokeObjectURL);
+      } else {
+        Reflect.deleteProperty(URL, 'revokeObjectURL');
+      }
+    }
+  });
+
+  it('shows a neutral high-contrast role="alert" inline when .otrc download returns 503', async () => {
+    const originalCreateObjectURL = Object.getOwnPropertyDescriptor(
+      URL,
+      'createObjectURL',
+    );
+    const createObjectUrlMock = vi.fn(() => 'blob:http://localhost/should-not-happen');
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      writable: true,
+      value: createObjectUrlMock,
+    });
+
+    try {
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url === '/api/auth/me') {
+          return new Response(JSON.stringify({ user: thiagoUser }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (url === '/api/location/overview') {
+          return new Response(JSON.stringify(makeOverview()), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (url === '/api/avatars/profiles') {
+          return new Response(JSON.stringify({ profiles: avatarProfiles }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (url === '/api/location/owntracks-config') {
+          return new Response(
+            JSON.stringify({
+              error: 'OwnTracks não configurado neste servidor.',
+            }),
+            {
+              status: 503,
+              headers: { 'Content-Type': 'application/json' },
+            },
+          );
+        }
+        return new Response(null, { status: 404 });
+      });
+
+      const user = userEvent.setup();
+      renderMapa();
+
+      const downloadBtn = await screen.findByRole('button', { name: /\.otrc/i });
+      await user.click(downloadBtn);
+
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent(
+        /OwnTracks não configurado neste servidor/i,
+      );
+      expect(alert.className).not.toMatch(/pink/i);
+      expect(createObjectUrlMock).not.toHaveBeenCalled();
+    } finally {
+      if (originalCreateObjectURL) {
+        Object.defineProperty(URL, 'createObjectURL', originalCreateObjectURL);
+      } else {
+        Reflect.deleteProperty(URL, 'createObjectURL');
+      }
+    }
   });
 
   it('escapes / DOM-constructs user strings safely in Leaflet divIcon and tooltips (no XSS injection)', async () => {

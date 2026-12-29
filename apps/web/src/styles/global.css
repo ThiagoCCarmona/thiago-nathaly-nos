@@ -25,6 +25,12 @@
     color: var(--nos-ink-primary);
     font-family: var(--nos-font-ui);
     -webkit-text-size-adjust: 100%;
+    scrollbar-color: rgba(255, 255, 255, 0.22) var(--nos-canvas);
+  }
+
+  ::selection {
+    background-color: rgba(255, 77, 148, 0.3);
+    color: var(--nos-ink-primary);
   }
 
   body,
@@ -46,6 +52,11 @@
   textarea,
   select {
     font-size: 16px;
+  }
+
+  input,
+  textarea {
+    caret-color: var(--nos-pink);
   }
 
   :focus-visible {
@@ -222,11 +233,52 @@
     border: 1px solid var(--nos-border-subtle);
   }
 
+  .nos-leaflet-popup .leaflet-popup-content {
+    margin: 14px 48px 14px 14px;
+  }
+
+  .nos-map-shell .leaflet-popup-close-button {
+    width: 44px;
+    height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    top: 4px;
+    right: 4px;
+    padding: 0;
+    border-radius: 10px;
+    background: var(--nos-elevated);
+    color: var(--nos-ink-primary);
+    font-size: 20px;
+    line-height: 1;
+  }
+
+  .nos-map-shell .leaflet-popup-close-button:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--nos-ink-primary);
+  }
+
   .nos-leaflet-tooltip {
     background: var(--nos-elevated);
     color: var(--nos-ink-primary);
     border: 1px solid var(--nos-border-subtle);
     box-shadow: none;
+  }
+
+  .nos-map-shell .leaflet-tooltip-top:before {
+    border-top-color: var(--nos-elevated);
+  }
+
+  .nos-map-shell .leaflet-tooltip-bottom:before {
+    border-bottom-color: var(--nos-elevated);
+  }
+
+  .nos-map-shell .leaflet-tooltip-left:before {
+    border-left-color: var(--nos-elevated);
+  }
+
+  .nos-map-shell .leaflet-tooltip-right:before {
+    border-right-color: var(--nos-elevated);
   }
 
   .nos-reveal-pop {

@@ -1,20 +1,61 @@
+import { Suspense, lazy, type ReactNode } from 'react';
 import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { AppShell } from './components/AppShell';
 import { BrandMark } from './components/BrandMark';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { RealtimeProvider } from './context/RealtimeContext';
-import { AgendaPage } from './pages/AgendaPage';
-import { AvatarStudioPage } from './pages/AvatarStudioPage';
-import { ChatPage } from './pages/ChatPage';
 import { HomePage } from './pages/HomePage';
 import { LoginPage } from './pages/LoginPage';
-import { MapaPage } from './pages/MapaPage';
-import { NosPage } from './pages/NosPage';
-import { NotificationsPage } from './pages/NotificationsPage';
 import { HubPage } from './pages/PrivateShellPages';
 import { PublicHomePage } from './pages/PublicHomePage';
-import { SacPage } from './pages/SacPage';
-import { ShowcaseSettingsPage } from './pages/ShowcaseSettingsPage';
+
+const AgendaPage = lazy(() =>
+  import('./pages/AgendaPage').then((m) => ({ default: m.AgendaPage })),
+);
+const AvatarStudioPage = lazy(() =>
+  import('./pages/AvatarStudioPage').then((m) => ({
+    default: m.AvatarStudioPage,
+  })),
+);
+const ChatPage = lazy(() =>
+  import('./pages/ChatPage').then((m) => ({ default: m.ChatPage })),
+);
+const MapaPage = lazy(() =>
+  import('./pages/MapaPage').then((m) => ({ default: m.MapaPage })),
+);
+const NosPage = lazy(() =>
+  import('./pages/NosPage').then((m) => ({ default: m.NosPage })),
+);
+const NotificationsPage = lazy(() =>
+  import('./pages/NotificationsPage').then((m) => ({
+    default: m.NotificationsPage,
+  })),
+);
+const SacPage = lazy(() =>
+  import('./pages/SacPage').then((m) => ({ default: m.SacPage })),
+);
+const ShowcaseSettingsPage = lazy(() =>
+  import('./pages/ShowcaseSettingsPage').then((m) => ({
+    default: m.ShowcaseSettingsPage,
+  })),
+);
+
+function RouteLoadingFallback() {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="flex min-h-[50dvh] flex-col items-center justify-center gap-3 bg-[var(--nos-canvas)] text-[var(--nos-ink-secondary)]"
+    >
+      <BrandMark size={36} />
+      <span className="text-[14px]">Carregando...</span>
+    </div>
+  );
+}
+
+function lazyRoute(element: ReactNode) {
+  return <Suspense fallback={<RouteLoadingFallback />}>{element}</Suspense>;
+}
 
 function RequireAuth() {
   const { user, loading } = useAuth();
@@ -60,15 +101,24 @@ export function App() {
         <Route element={<RequireAuth />}>
           <Route path="/app" element={<AppShell />}>
             <Route index element={<HomePage />} />
-            <Route path="nos" element={<NosPage />} />
-            <Route path="chat" element={<ChatPage />} />
-            <Route path="mapa" element={<MapaPage />} />
+            <Route path="nos" element={lazyRoute(<NosPage />)} />
+            <Route path="chat" element={lazyRoute(<ChatPage />)} />
+            <Route path="mapa" element={lazyRoute(<MapaPage />)} />
             <Route path="hub" element={<HubPage />} />
-            <Route path="hub/agenda" element={<AgendaPage />} />
-            <Route path="hub/avatares" element={<AvatarStudioPage />} />
-            <Route path="hub/notificacoes" element={<NotificationsPage />} />
-            <Route path="hub/sac" element={<SacPage />} />
-            <Route path="hub/vitrine" element={<ShowcaseSettingsPage />} />
+            <Route path="hub/agenda" element={lazyRoute(<AgendaPage />)} />
+            <Route
+              path="hub/avatares"
+              element={lazyRoute(<AvatarStudioPage />)}
+            />
+            <Route
+              path="hub/notificacoes"
+              element={lazyRoute(<NotificationsPage />)}
+            />
+            <Route path="hub/sac" element={lazyRoute(<SacPage />)} />
+            <Route
+              path="hub/vitrine"
+              element={lazyRoute(<ShowcaseSettingsPage />)}
+            />
             <Route path="*" element={<Navigate to="/app" replace />} />
           </Route>
         </Route>

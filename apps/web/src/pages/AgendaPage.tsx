@@ -235,7 +235,11 @@ function emptyEventForm(
   };
 }
 
-export function AgendaPage() {
+export function AgendaPage({
+  redirectToUrl,
+}: {
+  redirectToUrl?: (url: string) => void;
+} = {}) {
   const { user } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -1393,6 +1397,7 @@ export function AgendaPage() {
         onMonthRefresh={(refresh) =>
           void loadMonth(monthRef.current, Boolean(refresh))
         }
+        redirectToUrl={redirectToUrl}
       />
     </div>
   );

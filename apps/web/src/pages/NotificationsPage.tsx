@@ -156,6 +156,10 @@ export function NotificationsPage() {
   useEffect(() => clearStatusTimer, [clearStatusTimer]);
 
   const loadDeviceState = useCallback(async () => {
+    if (getPushSupportState() !== 'ready') {
+      setVapidLoaded(true);
+      return;
+    }
     setVapidError(null);
     try {
       const [vapidRes, existingSub] = await Promise.all([
@@ -865,7 +869,7 @@ export function NotificationsPage() {
               <div
                 role="group"
                 aria-label="Ícone do atalho"
-                className="grid grid-cols-4 gap-2 sm:grid-cols-8"
+                className="grid grid-cols-4 gap-2 lg:grid-cols-8"
               >
                 {QUICK_NOTIFICATION_ICON_OPTIONS.map(({ value, label, Icon }) => {
                   const selected = presetForm.icon === value;

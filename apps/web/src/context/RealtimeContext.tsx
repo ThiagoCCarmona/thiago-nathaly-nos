@@ -44,6 +44,13 @@ function getWebSocketOpenState(): number {
   return 1;
 }
 
+function getWebSocketClosedState(): number {
+  if (typeof WebSocket !== 'undefined' && typeof WebSocket.CLOSED === 'number') {
+    return WebSocket.CLOSED;
+  }
+  return 3;
+}
+
 function buildWebSocketUrl(): string {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   return `${protocol}//${window.location.host}/api/ws`;
@@ -101,8 +108,10 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const userId = user?.id ?? null;
+
   useEffect(() => {
-    if (!user || typeof WebSocket === 'undefined' || typeof window === 'undefined') {
+    if (!userId || typeof WebSocket === 'undefined' || typeof window === 'undefined') {
       if (socketRef.current) {
         try {
           socketRef.current.close();
@@ -185,7 +194,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         if (!handlers) {
           return;
         }
-        for (const handler of handlers) {
+        for (const handler of Array.from(handlers)) {
           handler(parsed.data);
         }
       };
@@ -206,10 +215,44 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       };
     };
 
+    const reconnectNow = () => {
+      if (disposed) {
+        return;
+      }
+      const socket = socketRef.current;
+      if (!socket || socket.readyState === getWebSocketClosedState()) {
+        clearReconnectTimer();
+        reconnectAttempt = 0;
+        connect();
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'visible'
+      ) {
+        reconnectNow();
+      }
+    };
+
+    const handleOnline = () => {
+      reconnectNow();
+    };
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
+    window.addEventListener('online', handleOnline);
+
     connect();
 
     return () => {
       disposed = true;
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
+      window.removeEventListener('online', handleOnline);
       clearReconnectTimer();
       const socket = socketRef.current;
       socketRef.current = null;
@@ -226,7 +269,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       }
       setStatus('closed');
     };
-  }, [user]);
+  }, [userId]);
 
   const value = useMemo<RealtimeContextValue>(
     () => ({ status, subscribe, send }),

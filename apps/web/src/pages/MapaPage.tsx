@@ -520,6 +520,8 @@ export function MapaPage() {
   const [placeError, setPlaceError] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [downloadingOtrc, setDownloadingOtrc] = useState(false);
+  const [otrcError, setOtrcError] = useState<string | null>(null);
 
   // Leaflet refs
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
@@ -1188,6 +1190,54 @@ export function MapaPage() {
   }
 
   const otrcFilename = `nos-${user?.username ?? 'usuario'}.otrc`;
+
+  async function handleDownloadOtrc() {
+    setOtrcError(null);
+    setDownloadingOtrc(true);
+    try {
+      const response = await fetch('/api/location/owntracks-config', {
+        credentials: 'include',
+      });
+      if (!response.ok) {
+        let message =
+          'Não foi possível baixar o arquivo de configuração agora.';
+        const body = (await response.json().catch(() => null)) as {
+          error?: unknown;
+        } | null;
+        if (body && typeof body.error === 'string' && body.error.trim()) {
+          message = body.error.trim();
+        }
+        if (isMountedRef.current) {
+          setOtrcError(message);
+        }
+        return;
+      }
+
+      const blob = await response.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = otrcFilename;
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      try {
+        link.click();
+      } finally {
+        link.remove();
+        URL.revokeObjectURL(objectUrl);
+      }
+    } catch {
+      if (isMountedRef.current) {
+        setOtrcError(
+          'Não foi possível baixar o arquivo de configuração agora. Verifique sua conexão.',
+        );
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setDownloadingOtrc(false);
+      }
+    }
+  }
 
   return (
     <div className="flex flex-col gap-6">
@@ -1862,15 +1912,37 @@ export function MapaPage() {
                 </div>
               </div>
 
-              <a
-                href="/api/location/owntracks-config"
-                download={otrcFilename}
-                className="nos-btn-secondary w-full no-underline sm:w-auto"
+              <button
+                type="button"
+                disabled={downloadingOtrc}
+                onClick={() => {
+                  void handleDownloadOtrc();
+                }}
+                className="nos-btn-secondary w-full sm:w-auto"
               >
                 <Download size={16} strokeWidth={1.75} aria-hidden="true" />
-                <span>Baixar configuração (.otrc)</span>
-              </a>
+                <span>
+                  {downloadingOtrc
+                    ? 'Baixando...'
+                    : 'Baixar configuração (.otrc)'}
+                </span>
+              </button>
             </div>
+
+            {otrcError ? (
+              <div
+                role="alert"
+                className="flex items-start gap-2.5 rounded-[12px] border border-[rgba(250,250,252,0.28)] bg-[var(--nos-elevated)] px-3.5 py-3 text-[13px] leading-[1.45] text-[var(--nos-ink-primary)]"
+              >
+                <AlertCircle
+                  size={16}
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                  className="mt-0.5 shrink-0 text-[var(--nos-ink-primary)]"
+                />
+                <span>{otrcError}</span>
+              </div>
+            ) : null}
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="rounded-[14px] border border-[var(--nos-border-subtle)] bg-[var(--nos-canvas)] p-4">

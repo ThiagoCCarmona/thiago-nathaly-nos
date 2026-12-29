@@ -94,7 +94,7 @@ export function NosPage() {
         <div
           role="tablist"
           aria-label="Seções de Nós"
-          className="inline-flex w-full rounded-[14px] border border-[var(--nos-border-subtle)] bg-[var(--nos-surface)] p-1 sm:w-fit"
+          className="inline-flex w-full overflow-x-auto rounded-[14px] border border-[var(--nos-border-subtle)] bg-[var(--nos-surface)] p-1 sm:w-fit"
         >
           {NOS_TABS.map((tab, index) => {
             const isSelected = activeTab === tab.key;
@@ -113,7 +113,7 @@ export function NosPage() {
                 onClick={() => selectTab(tab.key)}
                 onKeyDown={(e) => handleTabKeyDown(e, index)}
                 className={[
-                  'min-h-[44px] flex-1 whitespace-nowrap rounded-[10px] px-3.5 text-[14px] font-medium transition-colors motion-reduce:transition-none sm:flex-none',
+                  'min-h-[44px] flex-1 whitespace-nowrap rounded-[10px] px-2.5 text-[14px] font-medium transition-colors motion-reduce:transition-none sm:flex-none sm:px-3.5',
                   isSelected
                     ? 'bg-[var(--nos-elevated)] text-[var(--nos-pink-text)]'
                     : 'text-[var(--nos-ink-secondary)] hover:text-[var(--nos-ink-primary)]',

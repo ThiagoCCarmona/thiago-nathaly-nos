@@ -261,4 +261,137 @@ describe('RealtimeContext', () => {
     });
     expect(MockWebSocket.instances).toHaveLength(1);
   });
+
+  it('reconnects immediately when document becomes visible while in backoff and resets backoff', async () => {
+    const originalVisibility = Object.getOwnPropertyDescriptor(
+      document,
+      'visibilityState',
+    );
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      get: () => 'visible',
+    });
+
+    try {
+      mockAuthFetch();
+      render(
+        <AuthProvider>
+          <RealtimeProvider>
+            <Harness />
+          </RealtimeProvider>
+        </AuthProvider>,
+      );
+
+      await flushMicrotasks();
+      expect(MockWebSocket.instances).toHaveLength(1);
+
+      // Push into 30s backoff by closing repeatedly.
+      const delays = [1_000, 2_000, 4_000, 8_000, 16_000];
+      for (const delay of delays) {
+        const current =
+          MockWebSocket.instances[MockWebSocket.instances.length - 1]!;
+        act(() => {
+          current.triggerUnexpectedClose();
+        });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(delay);
+        });
+      }
+
+      const countBeforeClose = MockWebSocket.instances.length;
+      const latest = MockWebSocket.instances[countBeforeClose - 1]!;
+      act(() => {
+        latest.triggerUnexpectedClose();
+      });
+
+      // Hidden visibilitychange must NOT trigger reconnect.
+      Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        get: () => 'hidden',
+      });
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      expect(MockWebSocket.instances).toHaveLength(countBeforeClose);
+
+      // Becoming visible reconnects immediately without waiting out 30s backoff.
+      Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        get: () => 'visible',
+      });
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      expect(MockWebSocket.instances).toHaveLength(countBeforeClose + 1);
+
+      // Backoff was reset to 1s (not 30s).
+      const wokenSocket =
+        MockWebSocket.instances[MockWebSocket.instances.length - 1]!;
+      act(() => {
+        wokenSocket.triggerUnexpectedClose();
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(999);
+      });
+      expect(MockWebSocket.instances).toHaveLength(countBeforeClose + 1);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(MockWebSocket.instances).toHaveLength(countBeforeClose + 2);
+    } finally {
+      if (originalVisibility) {
+        Object.defineProperty(document, 'visibilityState', originalVisibility);
+      } else {
+        Reflect.deleteProperty(document, 'visibilityState');
+      }
+    }
+  });
+
+  it('reconnects immediately when window fires online while in backoff and cleans up wake listeners on unmount', async () => {
+    mockAuthFetch();
+    const { unmount } = render(
+      <AuthProvider>
+        <RealtimeProvider>
+          <Harness />
+        </RealtimeProvider>
+      </AuthProvider>,
+    );
+
+    await flushMicrotasks();
+    expect(MockWebSocket.instances).toHaveLength(1);
+
+    // Push into longer backoff.
+    const delays = [1_000, 2_000, 4_000, 8_000, 16_000];
+    for (const delay of delays) {
+      const current =
+        MockWebSocket.instances[MockWebSocket.instances.length - 1]!;
+      act(() => {
+        current.triggerUnexpectedClose();
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(delay);
+      });
+    }
+
+    const countBeforeClose = MockWebSocket.instances.length;
+    const latest = MockWebSocket.instances[countBeforeClose - 1]!;
+    act(() => {
+      latest.triggerUnexpectedClose();
+    });
+
+    // Online event immediately reconnects without waiting out 30s timer.
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+    });
+    expect(MockWebSocket.instances).toHaveLength(countBeforeClose + 1);
+
+    // Unmount cleans up both visibilitychange and online listeners.
+    unmount();
+    const countAfterUnmount = MockWebSocket.instances.length;
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('online'));
+    });
+    expect(MockWebSocket.instances).toHaveLength(countAfterUnmount);
+  });
 });

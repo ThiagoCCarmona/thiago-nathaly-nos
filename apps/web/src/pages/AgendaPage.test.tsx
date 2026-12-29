@@ -99,12 +99,18 @@ const baseGoogleStatus: GoogleCalendarStatusDto = {
   },
 };
 
-function renderAgenda(initialEntry = '/app/hub/agenda') {
+function renderAgenda(
+  initialEntry = '/app/hub/agenda',
+  redirectToUrl?: (url: string) => void,
+) {
   return render(
     <AuthProvider>
       <MemoryRouter initialEntries={[initialEntry]}>
         <Routes>
-          <Route path="/app/hub/agenda" element={<AgendaPage />} />
+          <Route
+            path="/app/hub/agenda"
+            element={<AgendaPage redirectToUrl={redirectToUrl} />}
+          />
           <Route path="/app/hub" element={<div>Hub</div>} />
         </Routes>
       </MemoryRouter>
@@ -784,8 +790,9 @@ describe('AgendaPage', () => {
         return new Response(null, { status: 404 });
       });
 
+    const redirectSpy = vi.fn();
     const user = userEvent.setup();
-    renderAgenda();
+    renderAgenda('/app/hub/agenda', redirectSpy);
 
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent(
@@ -810,6 +817,9 @@ describe('AgendaPage', () => {
       expect(fetchSpy).toHaveBeenCalledWith(
         '/api/calendar/google/auth-url',
         expect.anything(),
+      );
+      expect(redirectSpy).toHaveBeenCalledWith(
+        'https://accounts.google.com/o/oauth2/auth',
       );
     });
   });
