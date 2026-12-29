@@ -15,14 +15,25 @@ function getInitial(displayName: string): string {
 }
 
 export const DEFAULT_OVERLAY_SCALE = 1.2;
-export const MIN_OVERLAY_SCALE = 0.6;
+export const MIN_OVERLAY_SCALE = 0.25;
 export const MAX_OVERLAY_SCALE = 1.8;
+
+export const DEFAULT_OVERLAY_OFFSET = 0;
+export const MIN_OVERLAY_OFFSET = -60;
+export const MAX_OVERLAY_OFFSET = 60;
 
 export function resolveOverlayScale(value: number | undefined): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) {
     return DEFAULT_OVERLAY_SCALE;
   }
   return Math.min(MAX_OVERLAY_SCALE, Math.max(MIN_OVERLAY_SCALE, value));
+}
+
+export function resolveOverlayOffset(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return DEFAULT_OVERLAY_OFFSET;
+  }
+  return Math.min(MAX_OVERLAY_OFFSET, Math.max(MIN_OVERLAY_OFFSET, value));
 }
 
 function clampThickness(value: number | undefined): number {
@@ -84,8 +95,11 @@ export function FramedAvatar({
 
   const initialFontSize = Math.max(12, Math.round(size * 0.38));
   const overlayScale = resolveOverlayScale(config?.overlayScale);
+  const overlayOffsetX = resolveOverlayOffset(config?.overlayOffsetX);
+  const overlayOffsetY = resolveOverlayOffset(config?.overlayOffsetY);
   const overlaySizePct = `${(overlayScale * 100).toFixed(2)}%`;
-  const overlayInsetPct = `${(((1 - overlayScale) / 2) * 100).toFixed(2)}%`;
+  const overlayLeftPct = `${(50 + overlayOffsetX).toFixed(2)}%`;
+  const overlayTopPct = `${(50 + overlayOffsetY).toFixed(2)}%`;
 
   return (
     <div
@@ -123,9 +137,11 @@ export function FramedAvatar({
           src={frame.overlayUrl}
           alt={`Moldura ${frame.name}`}
           style={{
-            inset: overlayInsetPct,
+            left: overlayLeftPct,
+            top: overlayTopPct,
             width: overlaySizePct,
             height: overlaySizePct,
+            transform: 'translate(-50%, -50%)',
           }}
           className="pointer-events-none absolute max-w-none object-contain"
         />

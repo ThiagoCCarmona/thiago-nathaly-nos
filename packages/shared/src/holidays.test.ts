@@ -148,13 +148,15 @@ describe('Google Maps URL helpers & overlayScale schema', () => {
     expect(isGoogleMapsUrl(url)).toBe(true);
   });
 
-  it('accepts overlayScale within 0.6..1.8 and rejects out-of-range values', () => {
+  it('accepts overlayScale within 0.25..1.8 and overlayOffsetX/Y within -60..60', () => {
     expect(
       frameConfigSchema.safeParse({
         borderStyle: 'solid',
         primaryColor: '#FF4D94',
         thickness: 3,
-        overlayScale: 1.4,
+        overlayScale: 0.45,
+        overlayOffsetX: 36,
+        overlayOffsetY: -40,
       }).success,
     ).toBe(true);
     expect(
@@ -162,7 +164,7 @@ describe('Google Maps URL helpers & overlayScale schema', () => {
         borderStyle: 'solid',
         primaryColor: '#FF4D94',
         thickness: 3,
-        overlayScale: 0.4,
+        overlayScale: 0.15,
       }).success,
     ).toBe(false);
     expect(
@@ -171,6 +173,22 @@ describe('Google Maps URL helpers & overlayScale schema', () => {
         primaryColor: '#FF4D94',
         thickness: 3,
         overlayScale: 2.2,
+      }).success,
+    ).toBe(false);
+    expect(
+      frameConfigSchema.safeParse({
+        borderStyle: 'solid',
+        primaryColor: '#FF4D94',
+        thickness: 3,
+        overlayOffsetX: 75,
+      }).success,
+    ).toBe(false);
+    expect(
+      frameConfigSchema.safeParse({
+        borderStyle: 'solid',
+        primaryColor: '#FF4D94',
+        thickness: 3,
+        overlayOffsetY: -80,
       }).success,
     ).toBe(false);
   });

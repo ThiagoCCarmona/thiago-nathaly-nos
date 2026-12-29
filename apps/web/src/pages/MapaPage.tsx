@@ -39,7 +39,11 @@ import {
   useState,
   type FormEvent,
 } from 'react';
-import { FramedAvatar, resolveOverlayScale } from '../components/FramedAvatar';
+import {
+  FramedAvatar,
+  resolveOverlayOffset,
+  resolveOverlayScale,
+} from '../components/FramedAvatar';
 import { useAuth } from '../context/AuthContext';
 import { useRealtime } from '../context/RealtimeContext';
 import { ApiError, apiFetch } from '../lib/api';
@@ -298,13 +302,21 @@ function buildPartnerPinElement(
     const overlayScale = resolveOverlayScale(
       profile?.activeFrame?.config?.overlayScale,
     );
+    const overlayOffsetX = resolveOverlayOffset(
+      profile?.activeFrame?.config?.overlayOffsetX,
+    );
+    const overlayOffsetY = resolveOverlayOffset(
+      profile?.activeFrame?.config?.overlayOffsetY,
+    );
     const overlayPx = Math.round(46 * overlayScale);
+    const offsetXPx = Math.round((46 * overlayOffsetX) / 100);
+    const offsetYPx = Math.round((46 * overlayOffsetY) / 100);
     const overlay = document.createElement('img');
     overlay.src = overlayUrl;
     overlay.alt = '';
     overlay.style.position = 'absolute';
-    overlay.style.left = '50%';
-    overlay.style.top = '50%';
+    overlay.style.left = `calc(50% + ${offsetXPx}px)`;
+    overlay.style.top = `calc(50% + ${offsetYPx}px)`;
     overlay.style.transform = 'translate(-50%, -50%)';
     overlay.style.width = `${overlayPx}px`;
     overlay.style.height = `${overlayPx}px`;

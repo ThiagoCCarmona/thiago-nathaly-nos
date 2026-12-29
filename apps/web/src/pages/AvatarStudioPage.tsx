@@ -28,10 +28,14 @@ import {
 } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  DEFAULT_OVERLAY_OFFSET,
   DEFAULT_OVERLAY_SCALE,
   FramedAvatar,
+  MAX_OVERLAY_OFFSET,
   MAX_OVERLAY_SCALE,
+  MIN_OVERLAY_OFFSET,
   MIN_OVERLAY_SCALE,
+  resolveOverlayOffset,
   resolveOverlayScale,
 } from '../components/FramedAvatar';
 import { useAuth } from '../context/AuthContext';
@@ -56,6 +60,8 @@ interface FrameDraftState {
   overlayMediaId: string | null;
   overlayUrl: string | null;
   overlayScale: number;
+  overlayOffsetX: number;
+  overlayOffsetY: number;
 }
 
 const DEFAULT_DRAFT: FrameDraftState = {
@@ -71,7 +77,28 @@ const DEFAULT_DRAFT: FrameDraftState = {
   overlayMediaId: null,
   overlayUrl: null,
   overlayScale: DEFAULT_OVERLAY_SCALE,
+  overlayOffsetX: DEFAULT_OVERLAY_OFFSET,
+  overlayOffsetY: DEFAULT_OVERLAY_OFFSET,
 };
+
+const OVERLAY_POSITION_PRESETS: readonly {
+  label: string;
+  x: number;
+  y: number;
+}[] = [
+  { label: 'Centro', x: 0, y: 0 },
+  { label: 'Topo', x: 0, y: -42 },
+  { label: 'Base', x: 0, y: 42 },
+  { label: 'Inf. direita', x: 36, y: 36 },
+  { label: 'Inf. esquerda', x: -36, y: 36 },
+  { label: 'Sup. direita', x: 36, y: -36 },
+  { label: 'Sup. esquerda', x: -36, y: -36 },
+];
+
+function formatSignedPct(value: number): string {
+  const rounded = Math.round(value);
+  return rounded > 0 ? `+${rounded}%` : `${rounded}%`;
+}
 
 const BORDER_STYLE_OPTIONS: readonly { value: FrameBorderStyle; label: string }[] = [
   { value: 'solid', label: 'Sólida' },
@@ -189,6 +216,8 @@ export function AvatarStudioPage() {
         badgeBgColor: draft.badgeText.trim() ? draft.badgeBgColor : null,
         badgeTextColor: draft.badgeText.trim() ? draft.badgeTextColor : null,
         overlayScale: draft.overlayUrl ? draft.overlayScale : undefined,
+        overlayOffsetX: draft.overlayUrl ? draft.overlayOffsetX : undefined,
+        overlayOffsetY: draft.overlayUrl ? draft.overlayOffsetY : undefined,
       },
       overlayMediaId: draft.overlayMediaId,
       overlayUrl: draft.overlayUrl,
@@ -390,6 +419,8 @@ export function AvatarStudioPage() {
       overlayMediaId: frame.overlayMediaId,
       overlayUrl: frame.overlayUrl,
       overlayScale: resolveOverlayScale(frame.config.overlayScale),
+      overlayOffsetX: resolveOverlayOffset(frame.config.overlayOffsetX),
+      overlayOffsetY: resolveOverlayOffset(frame.config.overlayOffsetY),
     });
     editorSectionRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
   }
@@ -426,6 +457,8 @@ export function AvatarStudioPage() {
         badgeTextColor:
           badgeText.length > 0 ? draft.badgeTextColor.toUpperCase() : null,
         overlayScale: draft.overlayMediaId ? draft.overlayScale : undefined,
+        overlayOffsetX: draft.overlayMediaId ? draft.overlayOffsetX : undefined,
+        overlayOffsetY: draft.overlayMediaId ? draft.overlayOffsetY : undefined,
       },
       overlayMediaId: draft.overlayMediaId,
     };
@@ -1010,12 +1043,12 @@ export function AvatarStudioPage() {
                 ) : null}
               </div>
 
-              <div className="flex items-center gap-4 rounded-[16px] border border-[var(--nos-border-subtle)] bg-[var(--nos-canvas)] p-4">
+              <div className="flex items-center gap-6 rounded-[16px] border border-[var(--nos-border-subtle)] bg-[var(--nos-canvas)] p-6">
                 <FramedAvatar
                   displayName={activeProfile?.displayName ?? 'Nós'}
                   avatarUrl={activeProfile?.avatarUrl ?? null}
                   frame={draftPreviewFrame}
-                  size={76}
+                  size={84}
                 />
                 <div className="min-w-0">
                   <p className="m-0 text-[14px] font-semibold text-[var(--nos-ink-primary)]">
@@ -1266,6 +1299,8 @@ export function AvatarStudioPage() {
                         overlayMediaId: null,
                         overlayUrl: null,
                         overlayScale: DEFAULT_OVERLAY_SCALE,
+                        overlayOffsetX: DEFAULT_OVERLAY_OFFSET,
+                        overlayOffsetY: DEFAULT_OVERLAY_OFFSET,
                       }))
                     }
                     className="nos-btn-secondary px-3 text-[13px]"
@@ -1276,28 +1311,129 @@ export function AvatarStudioPage() {
               </div>
 
               {draft.overlayUrl ? (
-                <label className="flex flex-col gap-1 text-[13px] font-medium text-[var(--nos-ink-primary)]">
-                  <span className="flex justify-between">
-                    <span>Tamanho do PNG de sobreposição</span>
-                    <span className="tabular-nums-nos text-[var(--nos-ink-secondary)]">
-                      {Math.round(draft.overlayScale * 100)}%
+                <div className="flex flex-col gap-3.5 rounded-[14px] border border-[var(--nos-border-subtle)] bg-[var(--nos-canvas)] p-4">
+                  <div className="flex flex-col items-center gap-2 rounded-[12px] border border-[var(--nos-border-subtle)] bg-[var(--nos-surface)] p-5">
+                    <FramedAvatar
+                      displayName={activeProfile?.displayName ?? 'Nós'}
+                      avatarUrl={activeProfile?.avatarUrl ?? null}
+                      frame={draftPreviewFrame}
+                      size={96}
+                    />
+                    <span className="text-[12px] text-[var(--nos-ink-secondary)]">
+                      Prévia do posicionamento do PNG
                     </span>
-                  </span>
-                  <input
-                    type="range"
-                    min={MIN_OVERLAY_SCALE}
-                    max={MAX_OVERLAY_SCALE}
-                    step={0.05}
-                    value={draft.overlayScale}
-                    onChange={(e) =>
-                      setDraft((prev) => ({
-                        ...prev,
-                        overlayScale: Number(e.target.value),
-                      }))
-                    }
-                    className="min-h-[44px] w-full accent-[var(--nos-pink)]"
-                  />
-                </label>
+                  </div>
+
+                  <label className="flex flex-col gap-1 text-[13px] font-medium text-[var(--nos-ink-primary)]">
+                    <span className="flex justify-between">
+                      <span>Tamanho do PNG de sobreposição</span>
+                      <span className="tabular-nums-nos text-[var(--nos-ink-secondary)]">
+                        {Math.round(draft.overlayScale * 100)}%
+                      </span>
+                    </span>
+                    <input
+                      type="range"
+                      min={MIN_OVERLAY_SCALE}
+                      max={MAX_OVERLAY_SCALE}
+                      step={0.05}
+                      value={draft.overlayScale}
+                      onChange={(e) =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          overlayScale: Number(e.target.value),
+                        }))
+                      }
+                      className="min-h-[44px] w-full accent-[var(--nos-pink)]"
+                    />
+                  </label>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <label className="flex flex-col gap-1 text-[13px] font-medium text-[var(--nos-ink-primary)]">
+                      <span className="flex justify-between">
+                        <span>Posição horizontal do PNG</span>
+                        <span className="tabular-nums-nos text-[var(--nos-ink-secondary)]">
+                          {formatSignedPct(draft.overlayOffsetX)}
+                        </span>
+                      </span>
+                      <input
+                        type="range"
+                        min={MIN_OVERLAY_OFFSET}
+                        max={MAX_OVERLAY_OFFSET}
+                        step={2}
+                        value={draft.overlayOffsetX}
+                        onChange={(e) =>
+                          setDraft((prev) => ({
+                            ...prev,
+                            overlayOffsetX: Number(e.target.value),
+                          }))
+                        }
+                        className="min-h-[44px] w-full accent-[var(--nos-pink)]"
+                      />
+                    </label>
+
+                    <label className="flex flex-col gap-1 text-[13px] font-medium text-[var(--nos-ink-primary)]">
+                      <span className="flex justify-between">
+                        <span>Posição vertical do PNG</span>
+                        <span className="tabular-nums-nos text-[var(--nos-ink-secondary)]">
+                          {formatSignedPct(draft.overlayOffsetY)}
+                        </span>
+                      </span>
+                      <input
+                        type="range"
+                        min={MIN_OVERLAY_OFFSET}
+                        max={MAX_OVERLAY_OFFSET}
+                        step={2}
+                        value={draft.overlayOffsetY}
+                        onChange={(e) =>
+                          setDraft((prev) => ({
+                            ...prev,
+                            overlayOffsetY: Number(e.target.value),
+                          }))
+                        }
+                        className="min-h-[44px] w-full accent-[var(--nos-pink)]"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-[12px] font-medium text-[var(--nos-ink-secondary)]">
+                      Atalhos de posição (ex.: mascote no canto ou coroa no topo)
+                    </span>
+                    <div
+                      role="group"
+                      aria-label="Atalhos de posição do PNG"
+                      className="flex flex-wrap gap-1.5"
+                    >
+                      {OVERLAY_POSITION_PRESETS.map((preset) => {
+                        const active =
+                          draft.overlayOffsetX === preset.x &&
+                          draft.overlayOffsetY === preset.y;
+                        return (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() =>
+                              setDraft((prev) => ({
+                                ...prev,
+                                overlayOffsetX: preset.x,
+                                overlayOffsetY: preset.y,
+                              }))
+                            }
+                            className={[
+                              'inline-flex min-h-[44px] items-center rounded-[10px] border px-3 text-[12px] font-medium transition-colors',
+                              active
+                                ? 'border-[rgba(255,77,148,0.45)] bg-[var(--nos-pink-soft)] text-[var(--nos-pink-text)]'
+                                : 'border-[var(--nos-border-subtle)] bg-[var(--nos-surface)] text-[var(--nos-ink-secondary)] hover:text-[var(--nos-ink-primary)]',
+                            ].join(' ')}
+                          >
+                            {preset.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
               ) : null}
 
               {creatorError ? (

@@ -395,10 +395,24 @@ describe('AvatarStudioPage', () => {
     const scaleSlider = (await screen.findByLabelText(
       /tamanho do png de sobreposição/i,
     )) as HTMLInputElement;
-    expect(scaleSlider.min).toBe('0.6');
+    expect(scaleSlider.min).toBe('0.25');
     expect(scaleSlider.max).toBe('1.8');
-    fireEvent.change(scaleSlider, { target: { value: '1.5' } });
-    expect(screen.getByText('150%')).toBeInTheDocument();
+    fireEvent.change(scaleSlider, { target: { value: '0.45' } });
+    expect(screen.getByText('45%')).toBeInTheDocument();
+
+    // Move PNG mascot via quick preset and fine-tune horizontal/vertical sliders
+    await user.click(screen.getByRole('button', { name: /inf\. direita/i }));
+    const offsetXSlider = screen.getByLabelText(
+      /posição horizontal do png/i,
+    ) as HTMLInputElement;
+    const offsetYSlider = screen.getByLabelText(
+      /posição vertical do png/i,
+    ) as HTMLInputElement;
+    expect(offsetXSlider.value).toBe('36');
+    expect(offsetYSlider.value).toBe('36');
+
+    fireEvent.change(offsetYSlider, { target: { value: '40' } });
+    expect(screen.getByText('+40%')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /salvar moldura/i }));
 
@@ -407,7 +421,21 @@ describe('AvatarStudioPage', () => {
         '/api/avatars/frames/frame-custom-1',
         expect.objectContaining({
           method: 'PATCH',
-          body: expect.stringContaining('"overlayScale":1.5'),
+          body: expect.stringContaining('"overlayScale":0.45'),
+        }),
+      );
+      expect(fetchSpy).toHaveBeenCalledWith(
+        '/api/avatars/frames/frame-custom-1',
+        expect.objectContaining({
+          method: 'PATCH',
+          body: expect.stringContaining('"overlayOffsetX":36'),
+        }),
+      );
+      expect(fetchSpy).toHaveBeenCalledWith(
+        '/api/avatars/frames/frame-custom-1',
+        expect.objectContaining({
+          method: 'PATCH',
+          body: expect.stringContaining('"overlayOffsetY":40'),
         }),
       );
     });

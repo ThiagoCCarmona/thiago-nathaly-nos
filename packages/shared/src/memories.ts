@@ -137,7 +137,9 @@ export const frameConfigSchema = z.object({
   badgeBgColor: hexColorSchema.nullable().optional(),
   badgeTextColor: hexColorSchema.nullable().optional(),
   glowIntensity: z.number().int().min(0).max(24).optional(),
-  overlayScale: z.number().min(0.6).max(1.8).optional(),
+  overlayScale: z.number().min(0.25).max(1.8).optional(),
+  overlayOffsetX: z.number().min(-60).max(60).optional(),
+  overlayOffsetY: z.number().min(-60).max(60).optional(),
 });
 export type FrameConfig = z.infer<typeof frameConfigSchema>;
 

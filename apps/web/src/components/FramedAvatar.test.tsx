@@ -81,14 +81,19 @@ describe('FramedAvatar', () => {
     expect(overlayImg).toHaveStyle({ width: '120.00%', height: '120.00%' });
   });
 
-  it('applies custom config.overlayScale to PNG overlay dimensions', () => {
+  it('applies custom config.overlayScale and overlayOffsetX/Y to PNG overlay', () => {
     render(
       <FramedAvatar
         displayName="Thiago"
         avatarUrl="/api/media/avatar-thiago"
         frame={{
           ...overlayFrame,
-          config: { ...overlayFrame.config, overlayScale: 1.5 },
+          config: {
+            ...overlayFrame.config,
+            overlayScale: 0.45,
+            overlayOffsetX: 36,
+            overlayOffsetY: -30,
+          },
         }}
         size={64}
       />,
@@ -98,9 +103,11 @@ describe('FramedAvatar', () => {
       name: 'Moldura Moldura Estrela',
     });
     expect(overlayImg).toHaveStyle({
-      width: '150.00%',
-      height: '150.00%',
-      inset: '-25.00%',
+      width: '45.00%',
+      height: '45.00%',
+      left: '86.00%',
+      top: '20.00%',
+      transform: 'translate(-50%, -50%)',
     });
   });
 
