@@ -35,6 +35,33 @@ interface GoogleCalendarSettingsCardProps {
   redirectToUrl?: (url: string) => void;
 }
 
+function deriveResolvedPrefs(status: GoogleCalendarStatusDto | null): {
+  targetCalendarId: string;
+  freebusyCalendarIds: string[];
+} {
+  if (!status) {
+    return {
+      targetCalendarId: 'primary',
+      freebusyCalendarIds: ['primary'],
+    };
+  }
+  const primaryCalId =
+    status.calendars.find((cal) => cal.primary)?.id ?? 'primary';
+  return {
+    targetCalendarId: resolveCalendarIdAlias(
+      status.targetCalendarId ?? 'primary',
+      primaryCalId,
+    ),
+    freebusyCalendarIds: Array.from(
+      new Set(
+        status.freebusyCalendarIds.map((id) =>
+          resolveCalendarIdAlias(id, primaryCalId),
+        ),
+      ),
+    ),
+  };
+}
+
 export function GoogleCalendarSettingsCard({
   status,
   loading,
@@ -47,16 +74,21 @@ export function GoogleCalendarSettingsCard({
   const { user } = useAuth();
   const mountedRef = useRef(true);
 
-  const [targetCalendarId, setTargetCalendarId] = useState('primary');
-  const [freebusyCalendarIds, setFreebusyCalendarIds] = useState<string[]>([
-    'primary',
-  ]);
-  const [windowsDraft, setWindowsDraft] = useState<CoupleWindowSettings>({
-    weekdayFreeStart: '18:00',
-    weekdayFreeEnd: '23:00',
-    weekendFreeStart: '09:00',
-    weekendFreeEnd: '23:00',
-  });
+  const initialPrefs = deriveResolvedPrefs(status);
+  const [targetCalendarId, setTargetCalendarId] = useState(
+    initialPrefs.targetCalendarId,
+  );
+  const [freebusyCalendarIds, setFreebusyCalendarIds] = useState<string[]>(
+    initialPrefs.freebusyCalendarIds,
+  );
+  const [windowsDraft, setWindowsDraft] = useState<CoupleWindowSettings>(
+    status?.windows ?? {
+      weekdayFreeStart: '18:00',
+      weekdayFreeEnd: '23:00',
+      weekendFreeStart: '09:00',
+      weekendFreeEnd: '23:00',
+    },
+  );
 
   const [connecting, setConnecting] = useState(false);
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
@@ -73,42 +105,25 @@ export function GoogleCalendarSettingsCard({
     };
   }, []);
 
-  const hasStatus = Boolean(status);
-  const freebusyKey = status?.freebusyCalendarIds.join('|') ?? '';
-  const calendarsKey =
-    status?.calendars.map((cal) => `${cal.id}:${cal.primary ? 1 : 0}`).join('|') ??
-    '';
-  useEffect(() => {
-    if (!status) {
-      return;
-    }
-    const primaryCalId =
-      status.calendars.find((cal) => cal.primary)?.id ?? 'primary';
-    setTargetCalendarId(
-      resolveCalendarIdAlias(status.targetCalendarId ?? 'primary', primaryCalId),
-    );
-    const resolvedFreebusy = Array.from(
-      new Set(
-        status.freebusyCalendarIds.map((id) =>
-          resolveCalendarIdAlias(id, primaryCalId),
-        ),
-      ),
-    );
-    setFreebusyCalendarIds(resolvedFreebusy);
-  }, [status?.targetCalendarId, freebusyKey, calendarsKey, hasStatus]);
+  const prefsSyncKey = status
+    ? `${status.targetCalendarId ?? 'primary'}::${status.freebusyCalendarIds.join('|')}::${status.calendars.map((cal) => `${cal.id}:${cal.primary ? 1 : 0}`).join('|')}`
+    : '';
+  const [prevPrefsSyncKey, setPrevPrefsSyncKey] = useState(prefsSyncKey);
+  if (status && prefsSyncKey !== prevPrefsSyncKey) {
+    setPrevPrefsSyncKey(prefsSyncKey);
+    const resolved = deriveResolvedPrefs(status);
+    setTargetCalendarId(resolved.targetCalendarId);
+    setFreebusyCalendarIds(resolved.freebusyCalendarIds);
+  }
 
-  useEffect(() => {
-    if (!status) {
-      return;
-    }
+  const windowsSyncKey = status
+    ? `${status.windows.weekdayFreeStart}-${status.windows.weekdayFreeEnd}|${status.windows.weekendFreeStart}-${status.windows.weekendFreeEnd}`
+    : '';
+  const [prevWindowsSyncKey, setPrevWindowsSyncKey] = useState(windowsSyncKey);
+  if (status && windowsSyncKey !== prevWindowsSyncKey) {
+    setPrevWindowsSyncKey(windowsSyncKey);
     setWindowsDraft(status.windows);
-  }, [
-    status?.windows.weekdayFreeStart,
-    status?.windows.weekdayFreeEnd,
-    status?.windows.weekendFreeStart,
-    status?.windows.weekendFreeEnd,
-    hasStatus,
-  ]);
+  }
 
   const currentPartner =
     status?.partners.find((p) => p.username === user?.username) ?? null;
