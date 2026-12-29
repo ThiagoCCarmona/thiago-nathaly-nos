@@ -180,7 +180,7 @@ describe('NosPage', () => {
     await user.type(screen.getByLabelText(/^título$/i), 'Nosso café especial');
     const dateInput = screen.getByLabelText(/data do marco/i);
     await user.clear(dateInput);
-    await user.type(dateInput, '2026-11-05');
+    await user.type(dateInput, '05/11/2026');
     await user.type(screen.getByLabelText(/^local$/i), 'Curitiba');
     await user.type(
       screen.getByLabelText(/descrição/i),

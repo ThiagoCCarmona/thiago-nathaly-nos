@@ -29,6 +29,7 @@ import {
   type KeyboardEvent,
 } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { DateInputBr } from '../components/DateInputBr';
 import {
   SAC_CATEGORY_LABELS,
   SAC_SEVERITY_LABELS,
@@ -835,17 +836,15 @@ export function SacPage() {
                       >
                         Data do ocorrido
                       </label>
-                      <input
+                      <DateInputBr
                         id="sac-draft-incident-date"
-                        type="date"
                         value={draftForm.incidentDate}
-                        onChange={(e) =>
+                        onChange={(next) =>
                           setDraftForm((prev) => ({
                             ...prev,
-                            incidentDate: e.target.value,
+                            incidentDate: next,
                           }))
                         }
-                        className="nos-input tabular-nums-nos"
                       />
                     </div>
                   </div>

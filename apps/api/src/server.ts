@@ -120,6 +120,7 @@ async function start(): Promise<void> {
     googleClient: googleCalendarClient,
     pushService,
     findAccessibleIdeaById: ideasService.findAccessibleIdeaById,
+    listCounters: () => showcaseService.listCounters(false),
   });
   const goalsService = createGoalsService(createPgGoalsRepository(db));
   const widgetService = createWidgetService(createPgWidgetRepository(db), {

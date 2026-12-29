@@ -1,8 +1,11 @@
 import type {
+  AccentColor,
+  CalendarCounterMarker,
   CalendarDaySummary,
   CalendarMonthResponseDto,
   CoupleEventDto,
   DayAvailabilityKind,
+  GoogleCalendarEventDto,
   GoogleCalendarStatusDto,
 } from '@nos/shared';
 import {
@@ -13,10 +16,13 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Heart,
+  Lock,
   MapPin,
   Pencil,
   Plus,
   RefreshCw,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -29,10 +35,11 @@ import {
   type FormEvent,
 } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { DateInputBr } from '../components/DateInputBr';
 import { GoogleCalendarSettingsCard } from '../components/GoogleCalendarSettingsCard';
 import { useAuth } from '../context/AuthContext';
 import { ApiError, apiFetch } from '../lib/api';
-import { getLocalTodayIsoDate } from '../lib/dates';
+import { formatIsoDatePtBr, getLocalTodayIsoDate } from '../lib/dates';
 
 const WEEKDAY_HEADERS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 
@@ -94,13 +101,12 @@ function formatMonthHeading(month: string): string {
 function formatLongDatePtBr(isoDate: string): string {
   const [yStr, mStr, dStr] = isoDate.split('-');
   const dt = new Date(Date.UTC(Number(yStr), Number(mStr) - 1, Number(dStr), 12));
-  const formatted = new Intl.DateTimeFormat('pt-BR', {
+  const weekday = new Intl.DateTimeFormat('pt-BR', {
     weekday: 'long',
-    day: 'numeric',
-    month: 'long',
     timeZone: 'UTC',
   }).format(dt);
-  return formatted.charAt(0).toUpperCase() + formatted.slice(1);
+  const capitalized = weekday.charAt(0).toUpperCase() + weekday.slice(1);
+  return `${capitalized}, ${formatIsoDatePtBr(isoDate)}`;
 }
 
 function formatDayAriaDatePtBr(isoDate: string): string {
@@ -162,7 +168,10 @@ function localDateTimeToIso(isoDate: string, hhmm: string): string {
   return date.toISOString();
 }
 
-function formatEventTimeRange(event: CoupleEventDto, timeZone: string): string {
+function formatEventTimeRange(
+  event: Pick<CoupleEventDto | GoogleCalendarEventDto, 'startsAt' | 'endsAt' | 'allDay'>,
+  timeZone: string,
+): string {
   if (event.allDay) {
     return 'Dia inteiro';
   }
@@ -171,7 +180,27 @@ function formatEventTimeRange(event: CoupleEventDto, timeZone: string): string {
   if (start.date === end.date) {
     return `${start.time}–${end.time}`;
   }
-  return `${start.date.slice(8, 10)}/${start.date.slice(5, 7)} ${start.time} – ${end.date.slice(8, 10)}/${end.date.slice(5, 7)} ${end.time}`;
+  return `${formatIsoDatePtBr(start.date)} ${start.time} – ${formatIsoDatePtBr(end.date)} ${end.time}`;
+}
+
+const COUNTER_DOT_CLASS: Record<AccentColor, string> = {
+  pink: 'bg-[var(--nos-pink)]',
+  blue: 'bg-[var(--nos-blue)]',
+  green: 'bg-[var(--nos-green)]',
+};
+
+function describeCounterMarker(marker: CalendarCounterMarker): string {
+  const formattedRef = formatIsoDatePtBr(marker.referenceDate);
+  if (marker.mode === 'countdown') {
+    return `Contagem regressiva · ${formattedRef}`;
+  }
+  if (marker.mode === 'since_reset') {
+    return `Último registro · ${formattedRef}`;
+  }
+  if (marker.isAnniversary && marker.anniversaryYears && marker.anniversaryYears > 0) {
+    return `Aniversário de ${marker.anniversaryYears} ${marker.anniversaryYears === 1 ? 'ano' : 'anos'} · desde ${formattedRef}`;
+  }
+  return `Início do contador · ${formattedRef}`;
 }
 
 function getDayCellClasses(kind: DayAvailabilityKind | undefined, selected: boolean): string {
@@ -833,6 +862,24 @@ export function AgendaPage({
             />
             <span>Ocupado</span>
           </li>
+          <li className="inline-flex items-center gap-1.5">
+            <Sparkles
+              size={12}
+              strokeWidth={2}
+              aria-hidden="true"
+              className="text-[var(--nos-blue-text)]"
+            />
+            <span>Feriado</span>
+          </li>
+          <li className="inline-flex items-center gap-1.5">
+            <Heart
+              size={12}
+              strokeWidth={2}
+              aria-hidden="true"
+              className="text-[var(--nos-pink-text)]"
+            />
+            <span>Contador</span>
+          </li>
         </ul>
 
         {activeMonthData && activeMonthData.googleWarnings.length > 0 ? (
@@ -906,8 +953,16 @@ export function AgendaPage({
                 const isSelected = selectedDate === isoDate;
                 const dayNumber = Number(isoDate.slice(8, 10));
                 const dotClass = getDayDotClass(summary?.kind);
+                const hasHoliday = (summary?.holidays?.length ?? 0) > 0;
+                const hasCounter = (summary?.counters?.length ?? 0) > 0;
                 const ariaKind = summary
                   ? ` — ${DAY_KIND_LABEL[summary.kind]}`
+                  : '';
+                const ariaHoliday = hasHoliday
+                  ? ` — Feriado: ${summary!.holidays.map((h) => h.name).join(', ')}`
+                  : '';
+                const ariaCounter = hasCounter
+                  ? ` — Contador: ${summary!.counters.map((c) => c.title).join(', ')}`
                   : '';
 
                 return (
@@ -915,7 +970,7 @@ export function AgendaPage({
                     key={isoDate}
                     type="button"
                     aria-pressed={isSelected}
-                    aria-label={`${formatDayAriaDatePtBr(isoDate)}${ariaKind}`}
+                    aria-label={`${formatDayAriaDatePtBr(isoDate)}${ariaKind}${ariaHoliday}${ariaCounter}`}
                     onClick={() => {
                       setSelectedDate(isoDate);
                       setConfirmDeleteId(null);
@@ -923,14 +978,28 @@ export function AgendaPage({
                     className={getDayCellClasses(summary?.kind, isSelected)}
                   >
                     <span>{dayNumber}</span>
-                    {dotClass ? (
-                      <span
-                        aria-hidden="true"
-                        className={`h-1.5 w-1.5 rounded-full ${dotClass}`}
-                      />
-                    ) : (
-                      <span aria-hidden="true" className="h-1.5 w-1.5" />
-                    )}
+                    <span
+                      aria-hidden="true"
+                      className="flex h-2 items-center justify-center gap-0.5"
+                    >
+                      {dotClass ? (
+                        <span className={`h-1.5 w-1.5 rounded-full ${dotClass}`} />
+                      ) : null}
+                      {hasHoliday ? (
+                        <Sparkles
+                          size={10}
+                          strokeWidth={2.25}
+                          className="text-[var(--nos-blue-text)]"
+                        />
+                      ) : null}
+                      {hasCounter ? (
+                        <Heart
+                          size={10}
+                          strokeWidth={2.25}
+                          className="text-[var(--nos-pink-text)]"
+                        />
+                      ) : null}
+                    </span>
                   </button>
                 );
               })}
@@ -1036,22 +1105,18 @@ export function AgendaPage({
                 >
                   Data de início
                 </label>
-                <input
+                <DateInputBr
                   id="event-start-date"
-                  type="date"
                   required
                   value={form.startDate}
-                  onChange={(e) =>
+                  onChange={(next) =>
                     setForm((prev) => ({
                       ...prev,
-                      startDate: e.target.value,
+                      startDate: next,
                       endDate:
-                        prev.endDate < e.target.value
-                          ? e.target.value
-                          : prev.endDate,
+                        next && prev.endDate < next ? next : prev.endDate,
                     }))
                   }
-                  className="nos-input tabular-nums-nos"
                 />
               </div>
 
@@ -1086,15 +1151,13 @@ export function AgendaPage({
                 >
                   Data de término
                 </label>
-                <input
+                <DateInputBr
                   id="event-end-date"
-                  type="date"
                   required
                   value={form.endDate}
-                  onChange={(e) =>
-                    setForm((prev) => ({ ...prev, endDate: e.target.value }))
+                  onChange={(next) =>
+                    setForm((prev) => ({ ...prev, endDate: next }))
                   }
-                  className="nos-input tabular-nums-nos"
                 />
               </div>
 
@@ -1195,13 +1258,24 @@ export function AgendaPage({
               <h2 className="font-display m-0 text-[18px] font-semibold text-[var(--nos-ink-primary)]">
                 {formatLongDatePtBr(selectedDate)}
               </h2>
-              {selectedDay ? (
-                <span
-                  className={`inline-flex w-fit items-center rounded-full px-2.5 py-1 text-[11px] font-semibold ${getDayBadgeClass(selectedDay.kind)}`}
-                >
-                  {DAY_KIND_LABEL[selectedDay.kind]}
-                </span>
-              ) : null}
+              <div className="flex flex-wrap items-center gap-2">
+                {selectedDay ? (
+                  <span
+                    className={`inline-flex w-fit items-center rounded-full px-2.5 py-1 text-[11px] font-semibold ${getDayBadgeClass(selectedDay.kind)}`}
+                  >
+                    {DAY_KIND_LABEL[selectedDay.kind]}
+                  </span>
+                ) : null}
+                {(selectedDay?.holidays ?? []).map((holiday) => (
+                  <span
+                    key={`${holiday.source}:${holiday.name}`}
+                    className="inline-flex w-fit items-center gap-1 rounded-full border border-[rgba(56,189,248,0.40)] bg-[var(--nos-blue-soft)] px-2.5 py-1 text-[11px] font-semibold text-[var(--nos-blue-text)]"
+                  >
+                    <Sparkles size={11} strokeWidth={2} aria-hidden="true" />
+                    <span>Feriado · {holiday.name}</span>
+                  </span>
+                ))}
+              </div>
             </div>
 
             <button
@@ -1213,6 +1287,36 @@ export function AgendaPage({
               <span>Novo evento</span>
             </button>
           </div>
+
+          {selectedDay && (selectedDay.counters?.length ?? 0) > 0 ? (
+            <div className="flex flex-col gap-2 rounded-[14px] border border-[rgba(255,77,148,0.28)] bg-[var(--nos-pink-soft)] p-3.5">
+              <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--nos-pink-text)]">
+                <Heart size={15} strokeWidth={1.75} aria-hidden="true" />
+                <span>Datas dos contadores</span>
+              </div>
+              <ul className="m-0 flex list-none flex-col gap-2 p-0">
+                {selectedDay.counters.map((counter) => (
+                  <li
+                    key={counter.id}
+                    className="flex items-start gap-2.5 rounded-[10px] border border-[var(--nos-border-subtle)] bg-[var(--nos-canvas)] px-3 py-2"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${COUNTER_DOT_CLASS[counter.accentColor]}`}
+                    />
+                    <div className="min-w-0">
+                      <p className="m-0 text-[14px] font-semibold text-[var(--nos-ink-primary)]">
+                        {counter.title}
+                      </p>
+                      <p className="tabular-nums-nos m-0 mt-0.5 text-[12px] text-[var(--nos-ink-secondary)]">
+                        {describeCounterMarker(counter)}
+                      </p>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
 
           <div className="flex flex-col gap-2 rounded-[14px] border border-[var(--nos-border-subtle)] bg-[var(--nos-canvas)] p-3.5">
             <div className="flex items-center gap-2 text-[13px] font-medium text-[var(--nos-ink-secondary)]">
@@ -1385,6 +1489,70 @@ export function AgendaPage({
               </p>
             )}
           </div>
+
+          {(selectedDay?.googleEvents?.length ?? 0) > 0 ||
+          googleStatus?.partners.some((p) => p.connected) ? (
+            <div className="flex flex-col gap-2.5 border-t border-[var(--nos-border-subtle)] pt-4">
+              <div className="flex items-center gap-2 text-[14px] font-semibold text-[var(--nos-ink-primary)]">
+                <Clock
+                  size={16}
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                  className="text-[var(--nos-blue-text)]"
+                />
+                <span>Compromissos do Google Agenda</span>
+              </div>
+
+              {selectedDay && (selectedDay.googleEvents?.length ?? 0) > 0 ? (
+                <ul className="m-0 flex list-none flex-col gap-2.5 p-0">
+                  {selectedDay.googleEvents.map((ev) => (
+                    <li
+                      key={ev.id}
+                      className="flex flex-col gap-1.5 rounded-[14px] border border-[var(--nos-border-subtle)] bg-[var(--nos-canvas)] p-3.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2">
+                          {ev.hiddenTitle ? (
+                            <Lock
+                              size={14}
+                              strokeWidth={1.75}
+                              aria-hidden="true"
+                              className="shrink-0 text-[var(--nos-ink-secondary)]"
+                            />
+                          ) : null}
+                          <p className="m-0 truncate text-[14px] font-semibold text-[var(--nos-ink-primary)]">
+                            {ev.title}
+                          </p>
+                        </div>
+                        <span className="inline-flex shrink-0 items-center rounded-full border border-[rgba(56,189,248,0.34)] bg-[var(--nos-blue-soft)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--nos-blue-text)]">
+                          {ev.ownerUsername === 'thiago' ? 'Thiago' : 'Nathaly'}
+                        </span>
+                      </div>
+
+                      <p className="tabular-nums-nos m-0 text-[12px] text-[var(--nos-ink-secondary)]">
+                        {formatEventTimeRange(ev, activeTimezone)}
+                      </p>
+
+                      {ev.location ? (
+                        <p className="m-0 inline-flex items-center gap-1.5 text-[12px] text-[var(--nos-ink-secondary)]">
+                          <MapPin
+                            size={13}
+                            strokeWidth={1.75}
+                            aria-hidden="true"
+                          />
+                          <span>{ev.location}</span>
+                        </p>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="m-0 text-[13px] text-[var(--nos-ink-secondary)]">
+                  Nenhum compromisso individual do Google Agenda neste dia.
+                </p>
+              )}
+            </div>
+          ) : null}
         </section>
       ) : null}
 

@@ -821,4 +821,48 @@ describe('Showcase, Counters, Settings & Dynamic OpenGraph routes', () => {
       await app.close();
     }
   });
+
+  it('persists and toggles showInCalendar on counters with default true', async () => {
+    const { app, thiagoCookie } = await setupApp();
+    try {
+      const createDefault = await app.inject({
+        method: 'POST',
+        url: '/api/counters',
+        headers: { cookie: thiagoCookie },
+        payload: {
+          title: 'Dias juntos',
+          mode: 'count_up',
+          referenceDate: '2024-06-12',
+        },
+      });
+      expect(createDefault.statusCode).toBe(201);
+      const created = createDefault.json<{ id: string; showInCalendar: boolean }>();
+      expect(created.showInCalendar).toBe(true);
+
+      const patchHide = await app.inject({
+        method: 'PATCH',
+        url: `/api/counters/${created.id}`,
+        headers: { cookie: thiagoCookie },
+        payload: { showInCalendar: false },
+      });
+      expect(patchHide.statusCode).toBe(200);
+      expect(patchHide.json<{ showInCalendar: boolean }>().showInCalendar).toBe(false);
+
+      const createHidden = await app.inject({
+        method: 'POST',
+        url: '/api/counters',
+        headers: { cookie: thiagoCookie },
+        payload: {
+          title: 'Contador interno',
+          mode: 'countdown',
+          referenceDate: '2026-08-01',
+          showInCalendar: false,
+        },
+      });
+      expect(createHidden.statusCode).toBe(201);
+      expect(createHidden.json<{ showInCalendar: boolean }>().showInCalendar).toBe(false);
+    } finally {
+      await app.close();
+    }
+  });
 });

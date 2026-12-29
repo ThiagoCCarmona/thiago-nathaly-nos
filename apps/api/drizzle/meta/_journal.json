@@ -29,6 +29,13 @@
       "when": 1798497357512,
       "tag": "0003_phase3_gemini_sac_calendar_goals",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798551692495,
+      "tag": "0004_phase5_improvements",
+      "breakpoints": true
     }
   ]
 }

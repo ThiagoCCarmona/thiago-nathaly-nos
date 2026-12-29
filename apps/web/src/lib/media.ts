@@ -1,3 +1,6 @@
+export const MIN_AVATAR_ZOOM = 0.5;
+export const MAX_AVATAR_ZOOM = 3;
+
 export interface CropSquareOptions {
   size?: number;
   zoom?: number;
@@ -19,8 +22,11 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 /**
- * Computes a clamped 1:1 square source crop rectangle inside an image of size
- * `naturalWidth × naturalHeight` for a given `zoom` (1..3) and pan offsets (-1..1).
+ * Computes a 1:1 square viewport rectangle in image coordinates for a given
+ * `zoom` (`0.5..3`) and pan offsets (`-1..1`).
+ * - When `zoom >= 1`, the viewport stays strictly inside the image (zoom-in crop).
+ * - When `zoom < 1`, `side` exceeds the image's shortest edge and `sx`/`sy`
+ *   may be negative so the photo shrinks inside the square canvas cleanly.
  * Shared by both the HTML Canvas cropper and the live AvatarStudio preview.
  */
 export function computeSquareCropRect(
@@ -39,25 +45,17 @@ export function computeSquareCropRect(
     return { sx: 0, sy: 0, side: 0 };
   }
 
-  const safeZoom = clamp(zoom, 1, 3);
+  const safeZoom = clamp(zoom, MIN_AVATAR_ZOOM, MAX_AVATAR_ZOOM);
   const safeOffsetX = clamp(offsetX, -1, 1);
   const safeOffsetY = clamp(offsetY, -1, 1);
 
   const baseSide = Math.min(naturalWidth, naturalHeight);
   const side = baseSide / safeZoom;
-  const maxOffsetX = Math.max(0, (naturalWidth - side) / 2);
-  const maxOffsetY = Math.max(0, (naturalHeight - side) / 2);
+  const halfDiffX = (naturalWidth - side) / 2;
+  const halfDiffY = (naturalHeight - side) / 2;
 
-  const sx = clamp(
-    maxOffsetX - safeOffsetX * maxOffsetX,
-    0,
-    Math.max(0, naturalWidth - side),
-  );
-  const sy = clamp(
-    maxOffsetY - safeOffsetY * maxOffsetY,
-    0,
-    Math.max(0, naturalHeight - side),
-  );
+  const sx = halfDiffX - safeOffsetX * Math.abs(halfDiffX);
+  const sy = halfDiffY - safeOffsetY * Math.abs(halfDiffY);
 
   return { sx, sy, side };
 }
@@ -96,17 +94,17 @@ function canvasToBlob(
 }
 
 /**
- * Crops an image file into a square (1:1) File via HTML Canvas (default 512x512).
- * `offsetX` and `offsetY` range from -1 to 1, shifting the image inside the frame.
- * Gracefully falls back to the original file when Canvas/object URLs are unavailable
- * (such as jsdom test environments without canvas support).
+ * Crops/frames an image file into a square (1:1) File via HTML Canvas (default 512x512).
+ * Supports both zooming in (`> 1`) and zooming out (`0.5..1`, filling exposed margin
+ * with OLED canvas `#050507`). Uses strictly in-bounds source coordinates so Safari/WebKit
+ * never throws IndexSizeError when zoomed out.
  */
 export async function cropImageToSquareBlob(
   file: File,
   options: CropSquareOptions = {},
 ): Promise<File> {
   const size = Math.max(64, Math.round(options.size ?? 512));
-  const zoom = clamp(options.zoom ?? 1, 1, 3);
+  const zoom = clamp(options.zoom ?? 1, MIN_AVATAR_ZOOM, MAX_AVATAR_ZOOM);
   const offsetX = clamp(options.offsetX ?? 0, -1, 1);
   const offsetY = clamp(options.offsetY ?? 0, -1, 1);
 
@@ -150,8 +148,15 @@ export async function cropImageToSquareBlob(
       return file;
     }
 
-    ctx.clearRect(0, 0, size, size);
-    ctx.drawImage(img, rect.sx, rect.sy, rect.side, rect.side, 0, 0, size, size);
+    ctx.fillStyle = '#050507';
+    ctx.fillRect(0, 0, size, size);
+
+    const scale = size / rect.side;
+    const dx = -rect.sx * scale;
+    const dy = -rect.sy * scale;
+    const dw = naturalWidth * scale;
+    const dh = naturalHeight * scale;
+    ctx.drawImage(img, 0, 0, naturalWidth, naturalHeight, dx, dy, dw, dh);
 
     const { mime, ext } = resolveOutputFormat(file.type);
     const blob = await canvasToBlob(canvas, mime, 0.9);

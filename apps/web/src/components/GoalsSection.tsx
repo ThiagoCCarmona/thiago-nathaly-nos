@@ -17,6 +17,8 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiError, apiFetch } from '../lib/api';
+import { formatIsoDatePtBr } from '../lib/dates';
+import { DateInputBr } from './DateInputBr';
 
 type StatusFilter = 'all' | GoalStatus;
 type CategoryFilter = 'all' | GoalCategory;
@@ -45,12 +47,6 @@ const GOAL_STATUS_LABELS: Record<GoalStatus, string> = {
   CONCLUIDA: 'Concluída',
   PAUSADA: 'Pausada',
 };
-
-function formatIsoDatePtBr(isoDate: string): string {
-  const parts = isoDate.split('-');
-  if (parts.length !== 3) return isoDate;
-  return `${parts[2]}/${parts[1]}/${parts[0]}`;
-}
 
 function emptyGoalForm(): GoalFormState {
   return {
@@ -565,14 +561,12 @@ export function GoalsSection() {
                 >
                   Data alvo
                 </label>
-                <input
+                <DateInputBr
                   id="goal-target-date"
-                  type="date"
                   value={form.targetDate}
-                  onChange={(e) =>
-                    setForm((prev) => ({ ...prev, targetDate: e.target.value }))
+                  onChange={(next) =>
+                    setForm((prev) => ({ ...prev, targetDate: next }))
                   }
-                  className="nos-input tabular-nums-nos"
                 />
               </div>
             </div>

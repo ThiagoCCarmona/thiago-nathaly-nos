@@ -34,9 +34,15 @@ describe('computeSquareCropRect', () => {
     expect(z3BottomRight).toEqual({ sx: 400, sy: 1000, side: 200 });
   });
 
-  it('clamps zoom to [1, 3] and handles degenerate dimensions safely', () => {
+  it('supports zooming out down to 0.5x, clamps zoom to [0.5, 3], and handles degenerate dimensions safely', () => {
+    const zoomedOutCentered = computeSquareCropRect(800, 800, 0.5, 0, 0);
+    expect(zoomedOutCentered).toEqual({ sx: -400, sy: -400, side: 1600 });
+
+    const zoomedOutPanned = computeSquareCropRect(800, 800, 0.5, 1, -1);
+    expect(zoomedOutPanned).toEqual({ sx: -800, sy: 0, side: 1600 });
+
     const underZoom = computeSquareCropRect(800, 800, 0.2, 0, 0);
-    expect(underZoom).toEqual({ sx: 0, sy: 0, side: 800 });
+    expect(underZoom).toEqual({ sx: -400, sy: -400, side: 1600 });
 
     const overZoom = computeSquareCropRect(900, 900, 10, 0, 0);
     expect(overZoom).toEqual({ sx: 300, sy: 300, side: 300 });

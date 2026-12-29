@@ -10,6 +10,8 @@ import type {
   CreateAvatarFrameRecordInput,
   DeleteCustomFrameResult,
   PartnerAvatarRecord,
+  UpdateAvatarFrameRecordInput,
+  UpdateCustomFrameResult,
   UpdatePartnerAvatarRecordInput,
   UpdatePartnerAvatarResult,
 } from './avatar.service.js';
@@ -156,6 +158,33 @@ export function createInMemoryAvatarRepository(
       };
       framesById.set(record.id, record);
       return cloneFrame(record);
+    },
+
+    async updateCustomFrame(
+      id: string,
+      input: UpdateAvatarFrameRecordInput,
+    ): Promise<UpdateCustomFrameResult> {
+      if (!isUuid(id)) {
+        return { status: 'not_found' };
+      }
+      const existing = framesById.get(id);
+      if (!existing) {
+        return { status: 'not_found' };
+      }
+      if (existing.isPreset) {
+        return { status: 'cannot_edit_preset' };
+      }
+      const updated: AvatarFrameRecord = {
+        ...existing,
+        name: input.name !== undefined ? input.name : existing.name,
+        config: input.config !== undefined ? { ...input.config } : { ...existing.config },
+        overlayMediaId:
+          input.overlayMediaId !== undefined
+            ? input.overlayMediaId
+            : existing.overlayMediaId,
+      };
+      framesById.set(id, updated);
+      return { status: 'updated', frame: cloneFrame(updated) };
     },
 
     async deleteCustomFrame(id: string): Promise<DeleteCustomFrameResult> {

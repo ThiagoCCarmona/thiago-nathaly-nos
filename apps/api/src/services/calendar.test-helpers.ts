@@ -114,6 +114,8 @@ export function createInMemoryCalendarRepository(
           : existing
             ? [...existing.freebusyCalendarIds]
             : ['primary'],
+        shareEventTitles:
+          input.shareEventTitles ?? existing?.shareEventTitles ?? true,
         updatedAt: nowFn(),
       };
       integrations.set(input.userId, record);
@@ -133,6 +135,10 @@ export function createInMemoryCalendarRepository(
         ...existing,
         targetCalendarId: input.targetCalendarId,
         freebusyCalendarIds: [...input.freebusyCalendarIds],
+        shareEventTitles:
+          input.shareEventTitles !== undefined
+            ? input.shareEventTitles
+            : existing.shareEventTitles,
         updatedAt: nowFn(),
       };
       integrations.set(userId, updated);

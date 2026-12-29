@@ -61,7 +61,7 @@ cp .env.example .env
 # 3. Compilar os workspaces (necessário antes de rodar os CLIs em dist/cli/)
 npm run build
 
-# 4. Aplicar migrações (0000..0003) e popular contas iniciais, molduras e atalhos
+# 4. Aplicar migrações (0000..0004) e popular contas iniciais, molduras e atalhos
 npm run db:migrate
 npm run db:seed
 

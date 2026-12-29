@@ -14,6 +14,17 @@ function getInitial(displayName: string): string {
   return trimmed.length > 0 ? trimmed.slice(0, 1).toUpperCase() : 'N';
 }
 
+export const DEFAULT_OVERLAY_SCALE = 1.2;
+export const MIN_OVERLAY_SCALE = 0.6;
+export const MAX_OVERLAY_SCALE = 1.8;
+
+export function resolveOverlayScale(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return DEFAULT_OVERLAY_SCALE;
+  }
+  return Math.min(MAX_OVERLAY_SCALE, Math.max(MIN_OVERLAY_SCALE, value));
+}
+
 function clampThickness(value: number | undefined): number {
   if (typeof value !== 'number' || Number.isNaN(value)) {
     return 3;
@@ -72,6 +83,9 @@ export function FramedAvatar({
   }
 
   const initialFontSize = Math.max(12, Math.round(size * 0.38));
+  const overlayScale = resolveOverlayScale(config?.overlayScale);
+  const overlaySizePct = `${(overlayScale * 100).toFixed(2)}%`;
+  const overlayInsetPct = `${(((1 - overlayScale) / 2) * 100).toFixed(2)}%`;
 
   return (
     <div
@@ -108,7 +122,12 @@ export function FramedAvatar({
         <img
           src={frame.overlayUrl}
           alt={`Moldura ${frame.name}`}
-          className="pointer-events-none absolute -inset-[10%] h-[120%] w-[120%] max-w-none object-contain"
+          style={{
+            inset: overlayInsetPct,
+            width: overlaySizePct,
+            height: overlaySizePct,
+          }}
+          className="pointer-events-none absolute max-w-none object-contain"
         />
       ) : null}
 

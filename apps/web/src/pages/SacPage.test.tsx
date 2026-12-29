@@ -274,7 +274,7 @@ describe('SacPage', () => {
       'Atraso de 25 minutos para o jantar',
     );
     expect(screen.getByLabelText(/^data do ocorrido$/i)).toHaveValue(
-      '2026-12-27',
+      '27/12/2026',
     );
 
     await user.click(

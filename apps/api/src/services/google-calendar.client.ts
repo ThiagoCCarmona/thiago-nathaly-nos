@@ -16,7 +16,26 @@ export const GOOGLE_CALENDAR_SCOPES = [
 export const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 const OAUTH_STATE_MAX_FUTURE_SKEW_MS = 30 * 1000;
 const MAX_CALENDAR_LIST_PAGES = 5;
+const MAX_EVENTS_PAGES = 3;
 const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
+const GOOGLE_HOLIDAY_CALENDAR_RE = /#holiday@group\.v\.calendar\.google\.com$/i;
+
+/** Returns true for Google's built-in holiday calendar IDs. */
+export function isHolidayCalendarId(calendarId: string): boolean {
+  return GOOGLE_HOLIDAY_CALENDAR_RE.test(calendarId.trim());
+}
+
+export interface GoogleCalendarRawEvent {
+  id: string;
+  calendarId: string;
+  summary: string;
+  location: string | null;
+  startsAt: string;
+  endsAt: string;
+  allDay: boolean;
+  transparent: boolean;
+  isHolidayCalendar: boolean;
+}
 
 export interface GoogleEventPayload {
   title: string;
@@ -47,6 +66,10 @@ export interface GoogleCalendarClient {
     refreshToken: string,
     input: { timeMin: string; timeMax: string; calendarIds: string[] },
   ): Promise<{ start: string; end: string }[]>;
+  listEvents(
+    refreshToken: string,
+    input: { timeMin: string; timeMax: string; calendarIds: string[] },
+  ): Promise<GoogleCalendarRawEvent[]>;
   createEvent(
     refreshToken: string,
     calendarId: string,
@@ -540,6 +563,90 @@ export function createGoogleCalendarClient(
       }
 
       return busy;
+    },
+
+    async listEvents(
+      refreshToken: string,
+      input: { timeMin: string; timeMax: string; calendarIds: string[] },
+    ): Promise<GoogleCalendarRawEvent[]> {
+      const uniqueIds = Array.from(
+        new Set(input.calendarIds.map((id) => id.trim()).filter(Boolean)),
+      );
+      if (uniqueIds.length === 0) {
+        return [];
+      }
+
+      const client = createOAuthClient(refreshToken);
+      const cal = calendar({ version: 'v3', auth: client });
+      const results: GoogleCalendarRawEvent[] = [];
+
+      for (const calendarId of uniqueIds) {
+        const holidayCal = isHolidayCalendarId(calendarId);
+        let pageToken: string | undefined;
+
+        for (let page = 0; page < MAX_EVENTS_PAGES; page++) {
+          const res = await cal.events.list({
+            calendarId,
+            timeMin: input.timeMin,
+            timeMax: input.timeMax,
+            singleEvents: true,
+            orderBy: 'startTime',
+            maxResults: 250,
+            pageToken,
+          });
+
+          for (const item of res.data.items ?? []) {
+            if (!item.id || item.status === 'cancelled') {
+              continue;
+            }
+            const isAllDay = Boolean(
+              item.start?.date && !item.start?.dateTime,
+            );
+            let startsAt: string;
+            let endsAt: string;
+            if (isAllDay && item.start?.date) {
+              const startDate = item.start.date.slice(0, 10);
+              const rawEndDate = item.end?.date?.slice(0, 10);
+              const endDate =
+                rawEndDate && rawEndDate > startDate
+                  ? rawEndDate
+                  : addDaysToIsoDate(startDate, 1);
+              startsAt = `${startDate}T00:00:00.000Z`;
+              endsAt = `${endDate}T00:00:00.000Z`;
+            } else if (item.start?.dateTime && item.end?.dateTime) {
+              if (
+                Date.parse(item.end.dateTime) <=
+                Date.parse(item.start.dateTime)
+              ) {
+                continue;
+              }
+              startsAt = item.start.dateTime;
+              endsAt = item.end.dateTime;
+            } else {
+              continue;
+            }
+
+            results.push({
+              id: item.id,
+              calendarId,
+              summary: item.summary?.trim() || 'Compromisso',
+              location: item.location?.trim() || null,
+              startsAt,
+              endsAt,
+              allDay: isAllDay,
+              transparent: item.transparency === 'transparent',
+              isHolidayCalendar: holidayCal,
+            });
+          }
+
+          pageToken = res.data.nextPageToken ?? undefined;
+          if (!pageToken) {
+            break;
+          }
+        }
+      }
+
+      return results;
     },
 
     async createEvent(

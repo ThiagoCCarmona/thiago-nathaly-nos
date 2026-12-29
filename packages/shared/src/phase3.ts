@@ -1,6 +1,11 @@
 import { z } from 'zod';
 import { usernameSchema } from './auth.js';
-import { counterDtoSchema, isoDateSchema } from './memories.js';
+import {
+  accentColorSchema,
+  counterDtoSchema,
+  counterModeSchema,
+  isoDateSchema,
+} from './memories.js';
 
 const HHMM_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const YEAR_MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -171,6 +176,7 @@ export const geminiIdeaSuggestionSchema = z.object({
   budgetTier: budgetTierSchema.nullable().default(null),
   tags: normalizedTagsSchema.default([]),
   url: safeHttpUrlSchema.nullable().default(null),
+  mapsUrl: safeHttpUrlSchema.nullable().default(null),
   sources: z.array(groundingSourceSchema).default([]),
 });
 export type GeminiIdeaSuggestionDto = z.infer<typeof geminiIdeaSuggestionSchema>;
@@ -582,11 +588,43 @@ export const updateCoupleEventSchema = z
   );
 export type UpdateCoupleEventInput = z.infer<typeof updateCoupleEventSchema>;
 
+export const googleCalendarEventDtoSchema = z.object({
+  id: z.string().min(1),
+  ownerUsername: usernameSchema,
+  title: z.string().min(1),
+  startsAt: z.string(),
+  endsAt: z.string(),
+  allDay: z.boolean(),
+  location: z.string().nullable(),
+  hiddenTitle: z.boolean().default(false),
+});
+export type GoogleCalendarEventDto = z.infer<typeof googleCalendarEventDtoSchema>;
+
+export const calendarCounterMarkerSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  mode: counterModeSchema,
+  referenceDate: isoDateSchema,
+  accentColor: accentColorSchema,
+  isAnniversary: z.boolean(),
+  anniversaryYears: z.number().int().nonnegative().nullable(),
+});
+export type CalendarCounterMarker = z.infer<typeof calendarCounterMarkerSchema>;
+
+export const calendarHolidayDtoSchema = z.object({
+  name: z.string().min(1),
+  source: z.enum(['brazil', 'google']),
+});
+export type CalendarHolidayDto = z.infer<typeof calendarHolidayDtoSchema>;
+
 export const calendarDaySummarySchema = z.object({
   date: isoDateSchema,
   kind: dayAvailabilityKindSchema,
   freeWindows: z.array(timeIntervalSchema),
   events: z.array(coupleEventDtoSchema),
+  googleEvents: z.array(googleCalendarEventDtoSchema).default([]),
+  counters: z.array(calendarCounterMarkerSchema).default([]),
+  holidays: z.array(calendarHolidayDtoSchema).default([]),
   manualBusyBy: z.array(usernameSchema),
 });
 export type CalendarDaySummary = z.infer<typeof calendarDaySummarySchema>;
@@ -607,6 +645,7 @@ export type GoogleCalendarListItem = z.infer<typeof googleCalendarListItemSchema
 export const updateGoogleCalendarPrefsSchema = z.object({
   targetCalendarId: z.string().trim().min(1).max(255),
   freebusyCalendarIds: z.array(z.string().trim().min(1).max(255)).max(20),
+  shareEventTitles: z.boolean().optional(),
 });
 export type UpdateGoogleCalendarPrefsInput = z.infer<typeof updateGoogleCalendarPrefsSchema>;
 
@@ -622,6 +661,7 @@ export const googleCalendarStatusDtoSchema = z.object({
   partners: z.array(googleCalendarPartnerStatusSchema),
   targetCalendarId: z.string().nullable(),
   freebusyCalendarIds: z.array(z.string()),
+  shareEventTitles: z.boolean().default(true),
   calendars: z.array(googleCalendarListItemSchema),
   calendarsError: z.boolean().default(false),
   windows: coupleWindowSettingsSchema,

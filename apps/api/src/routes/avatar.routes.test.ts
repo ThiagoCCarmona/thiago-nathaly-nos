@@ -657,6 +657,50 @@ describe('Avatar Profiles & Custom Frame Studio routes', () => {
         }
       ).profiles;
       expect(profilesAfter.find((p) => p.username === 'nathaly')?.activeFrame).toBeNull();
+
+      // Update remaining custom PNG frame overlayScale and name via PATCH.
+      const patchRes = await app.inject({
+        method: 'PATCH',
+        url: `/api/avatars/frames/${pngFrame.id}`,
+        headers: { cookie: thiagoCookie },
+        payload: {
+          name: 'Coroa Ajustada',
+          config: {
+            borderStyle: 'solid',
+            primaryColor: '#FF4D94',
+            thickness: 3,
+            overlayScale: 1.55,
+          },
+        },
+      });
+      expect(patchRes.statusCode).toBe(200);
+      expect(patchRes.json()).toMatchObject({
+        id: pngFrame.id,
+        name: 'Coroa Ajustada',
+        config: { overlayScale: 1.55 },
+      });
+
+      // Reject editing preset frame with 400 and unknown frame with 404.
+      expect(
+        (
+          await app.inject({
+            method: 'PATCH',
+            url: `/api/avatars/frames/${PRESET_AVATAR_FRAMES[0]!.id}`,
+            headers: { cookie: thiagoCookie },
+            payload: { name: 'Hack Preset' },
+          })
+        ).statusCode,
+      ).toBe(400);
+      expect(
+        (
+          await app.inject({
+            method: 'PATCH',
+            url: `/api/avatars/frames/${randomUUID()}`,
+            headers: { cookie: thiagoCookie },
+            payload: { name: 'Ghost' },
+          })
+        ).statusCode,
+      ).toBe(404);
     } finally {
       await app.close();
     }

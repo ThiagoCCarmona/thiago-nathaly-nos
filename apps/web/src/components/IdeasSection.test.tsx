@@ -80,6 +80,7 @@ const foodSuggestion: GeminiIdeaSuggestionDto = {
   budgetTier: '$$',
   tags: ['italiano', 'romântico'],
   url: 'https://example.com/villa-bela',
+  mapsUrl: 'https://www.google.com/maps/place/Trattoria+Villa+Bela',
   sources: [
     { title: 'Guia Pinheiros', url: 'https://example.com/guia-pinheiros' },
   ],
@@ -96,6 +97,7 @@ const giftSuggestion: GeminiIdeaSuggestionDto = {
   budgetTier: '$$$',
   tags: ['leitura', 'tech'],
   url: 'https://example.com/kindle',
+  mapsUrl: null,
   sources: [],
 };
 
@@ -389,6 +391,15 @@ describe('IdeasSection', () => {
     ).toBeInTheDocument();
     expect(within(genPanel).getByText(/são paulo, sp/i)).toBeInTheDocument();
 
+    const mapsProfileLink = within(genPanel).getByRole('link', {
+      name: /abrir no google maps/i,
+    });
+    expect(mapsProfileLink).toHaveAttribute(
+      'href',
+      'https://www.google.com/maps/place/Trattoria+Villa+Bela',
+    );
+    expect(mapsProfileLink).toHaveAttribute('rel', 'noopener noreferrer');
+
     const sourceLink = within(genPanel).getByRole('link', {
       name: /guia pinheiros/i,
     });
@@ -409,7 +420,9 @@ describe('IdeasSection', () => {
         '/api/ideas',
         expect.objectContaining({
           method: 'POST',
-          body: expect.stringContaining('"source":"gemini"'),
+          body: expect.stringContaining(
+            '"url":"https://www.google.com/maps/place/Trattoria+Villa+Bela"',
+          ),
         }),
       );
     });

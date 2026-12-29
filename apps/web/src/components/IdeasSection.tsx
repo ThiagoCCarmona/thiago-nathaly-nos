@@ -1,4 +1,5 @@
 import {
+  isGoogleMapsUrl,
   isSafeHttpUrl,
   type BudgetTier,
   type CoupleUsername,
@@ -918,7 +919,11 @@ export function IdeasSection({ initialSub, onSubChange }: IdeasSectionProps) {
                           strokeWidth={1.75}
                           aria-hidden="true"
                         />
-                        <span>Abrir link</span>
+                        <span>
+                          {isGoogleMapsUrl(safeUrl)
+                            ? 'Abrir no Google Maps'
+                            : 'Abrir link'}
+                        </span>
                       </a>
                     ) : null}
                   </div>

@@ -92,6 +92,7 @@ export function createInMemoryShowcaseRepository(
         referenceDate: input.referenceDate,
         accentColor: input.accentColor,
         isPublic: input.isPublic,
+        showInCalendar: input.showInCalendar,
         sortOrder: input.sortOrder,
         updatedAt: new Date(now().getTime()),
       };
@@ -119,6 +120,9 @@ export function createInMemoryShowcaseRepository(
         counter.accentColor = input.accentColor;
       }
       if (input.isPublic !== undefined) counter.isPublic = input.isPublic;
+      if (input.showInCalendar !== undefined) {
+        counter.showInCalendar = input.showInCalendar;
+      }
       if (input.sortOrder !== undefined) counter.sortOrder = input.sortOrder;
       counter.updatedAt = new Date(now().getTime());
       return cloneCounter(counter);
