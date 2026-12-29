@@ -1,0 +1,2 @@
+ALTER TABLE "counters" ADD COLUMN "show_in_calendar" boolean DEFAULT true NOT NULL;--> statement-breakpoint
+ALTER TABLE "google_integrations" ADD COLUMN "share_event_titles" boolean DEFAULT true NOT NULL;

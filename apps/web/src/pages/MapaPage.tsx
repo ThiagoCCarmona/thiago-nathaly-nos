@@ -39,7 +39,7 @@ import {
   useState,
   type FormEvent,
 } from 'react';
-import { FramedAvatar } from '../components/FramedAvatar';
+import { FramedAvatar, resolveOverlayScale } from '../components/FramedAvatar';
 import { useAuth } from '../context/AuthContext';
 import { useRealtime } from '../context/RealtimeContext';
 import { ApiError, apiFetch } from '../lib/api';
@@ -295,13 +295,21 @@ function buildPartnerPinElement(
 
   const overlayUrl = profile?.activeFrame?.overlayUrl;
   if (isSafeMediaUrl(overlayUrl)) {
+    const overlayScale = resolveOverlayScale(
+      profile?.activeFrame?.config?.overlayScale,
+    );
+    const overlayPx = Math.round(46 * overlayScale);
     const overlay = document.createElement('img');
     overlay.src = overlayUrl;
     overlay.alt = '';
     overlay.style.position = 'absolute';
-    overlay.style.inset = '0';
-    overlay.style.width = '100%';
-    overlay.style.height = '100%';
+    overlay.style.left = '50%';
+    overlay.style.top = '50%';
+    overlay.style.transform = 'translate(-50%, -50%)';
+    overlay.style.width = `${overlayPx}px`;
+    overlay.style.height = `${overlayPx}px`;
+    overlay.style.maxWidth = 'none';
+    overlay.style.maxHeight = 'none';
     overlay.style.objectFit = 'contain';
     overlay.style.pointerEvents = 'none';
     root.appendChild(overlay);

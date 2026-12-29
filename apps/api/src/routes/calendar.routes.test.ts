@@ -121,6 +121,7 @@ function createFakeGoogleCalendarClient(
       async (refreshToken: string) => calendarsByToken.get(refreshToken) ?? [],
     ),
     queryFreeBusy: vi.fn(async () => []),
+    listEvents: vi.fn(async () => []),
     createEvent: vi.fn(async () => `g-evt-${eventCounter++}`),
     updateEvent: vi.fn(async () => undefined),
     deleteEvent: vi.fn(async () => undefined),
@@ -137,6 +138,16 @@ async function setupCalendarTestApp(
       id: string,
       viewerUserId: string,
     ) => Promise<{ id: string; isSecret?: boolean } | null>;
+    listCounters?: () => Promise<
+      Array<{
+        id: string;
+        title: string;
+        mode: 'count_up' | 'since_reset' | 'countdown';
+        referenceDate: string;
+        accentColor: 'pink' | 'blue' | 'green';
+        showInCalendar: boolean;
+      }>
+    >;
     now?: () => Date;
   } = {},
 ) {
@@ -176,6 +187,7 @@ async function setupCalendarTestApp(
     googleClient,
     pushService,
     findAccessibleIdeaById: options.findAccessibleIdeaById,
+    listCounters: options.listCounters,
     now: currentNow,
   });
 
@@ -1460,6 +1472,193 @@ describe('calendar routes', () => {
       payload: { endsAt: '2026-12-23T00:00:00-03:00' },
     });
     expect(badEndPatchRes.statusCode).toBe(400);
+
+    await app.close();
+  });
+
+  it('includes Brazilian & Google holidays as non-busy days, lists partner Google appointments with title privacy, and shows calendar-enabled counters', async () => {
+    const queryFreeBusy = vi.fn(async () => [
+      {
+        start: '2026-06-15T12:00:00-03:00',
+        end: '2026-06-15T14:00:00-03:00',
+      },
+    ]);
+    const listEvents = vi.fn(async (refreshToken: string) => {
+      if (refreshToken === 'rt-thiago-plain') {
+        return [
+          {
+            id: 'g-thiago-1',
+            calendarId: 'primary',
+            summary: 'Dentista',
+            location: 'Clínica Centro',
+            startsAt: '2026-06-15T12:00:00-03:00',
+            endsAt: '2026-06-15T14:00:00-03:00',
+            allDay: false,
+            transparent: false,
+            isHolidayCalendar: false,
+          },
+          {
+            id: 'g-holiday-1',
+            calendarId: 'pt.brazilian#holiday@group.v.calendar.google.com',
+            summary: 'Corpus Christi',
+            location: null,
+            startsAt: '2026-06-04T00:00:00.000Z',
+            endsAt: '2026-06-05T00:00:00.000Z',
+            allDay: true,
+            transparent: true,
+            isHolidayCalendar: true,
+          },
+          {
+            id: 'g-holiday-local',
+            calendarId: 'pt.brazilian#holiday@group.v.calendar.google.com',
+            summary: 'Aniversário da Cidade',
+            location: null,
+            startsAt: '2026-06-18T00:00:00.000Z',
+            endsAt: '2026-06-19T00:00:00.000Z',
+            allDay: true,
+            transparent: true,
+            isHolidayCalendar: true,
+          },
+        ];
+      }
+      return [];
+    });
+
+    const { app, login, connectGoogle } = await setupCalendarTestApp({
+      googleOverrides: { queryFreeBusy, listEvents },
+      listCounters: async () => [
+        {
+          id: 'cnt-anniv',
+          title: 'Dias juntos',
+          mode: 'count_up',
+          referenceDate: '2024-06-12',
+          accentColor: 'pink',
+          showInCalendar: true,
+        },
+        {
+          id: 'cnt-hidden',
+          title: 'Oculto',
+          mode: 'count_up',
+          referenceDate: '2024-06-12',
+          accentColor: 'blue',
+          showInCalendar: false,
+        },
+      ],
+    });
+
+    const thiagoCookie = await login('thiago', 'thiago-strong-password');
+    const nathalyCookie = await login('nathaly', 'nathaly-strong-password');
+    await connectGoogle('thiago', thiagoCookie, 'code-thiago');
+
+    // Include Google's holiday calendar in Thiago's selected calendars
+    const prefsRes = await app.inject({
+      method: 'PATCH',
+      url: '/api/calendar/google/preferences',
+      headers: { cookie: thiagoCookie },
+      payload: {
+        targetCalendarId: 'primary',
+        freebusyCalendarIds: [
+          'primary',
+          'pt.brazilian#holiday@group.v.calendar.google.com',
+        ],
+        shareEventTitles: true,
+      },
+    });
+    expect(prefsRes.statusCode).toBe(200);
+    expect(prefsRes.json<GoogleCalendarStatusDto>().shareEventTitles).toBe(true);
+
+    // Fetch June 2026 as Nathaly
+    const monthRes = await app.inject({
+      method: 'GET',
+      url: '/api/calendar/month?month=2026-06&tz=America/Sao_Paulo',
+      headers: { cookie: nathalyCookie },
+    });
+    expect(monthRes.statusCode).toBe(200);
+    const body = monthRes.json<CalendarMonthResponseDto>();
+
+    // Holiday calendar MUST be excluded from queryFreeBusy
+    expect(queryFreeBusy).toHaveBeenCalledWith(
+      'rt-thiago-plain',
+      expect.objectContaining({ calendarIds: ['primary'] }),
+    );
+
+    // 2026-06-04: Corpus Christi (deduplicated against built-in Brazilian holiday) and remains free_all_day!
+    const corpus = body.days.find((d) => d.date === '2026-06-04')!;
+    expect(corpus.kind).toBe('free_all_day');
+    expect(corpus.holidays).toEqual([
+      { name: 'Corpus Christi', source: 'brazil' },
+    ]);
+
+    // 2026-06-18: Extra Google holiday is shown as holiday and NOT busy
+    const localHoliday = body.days.find((d) => d.date === '2026-06-18')!;
+    expect(localHoliday.kind).toBe('free_all_day');
+    expect(localHoliday.holidays).toEqual([
+      { name: 'Aniversário da Cidade', source: 'google' },
+    ]);
+    expect(localHoliday.googleEvents).toEqual([]);
+
+    // 2026-06-12: Counter anniversary appears; hidden counter does not
+    const annivDay = body.days.find((d) => d.date === '2026-06-12')!;
+    expect(annivDay.counters).toEqual([
+      {
+        id: 'cnt-anniv',
+        title: 'Dias juntos',
+        mode: 'count_up',
+        referenceDate: '2024-06-12',
+        accentColor: 'pink',
+        isAnniversary: true,
+        anniversaryYears: 2,
+      },
+    ]);
+
+    // 2026-06-15: Thiago's appointment visible with title when shareEventTitles is true
+    const apptDay = body.days.find((d) => d.date === '2026-06-15')!;
+    expect(apptDay.googleEvents).toHaveLength(1);
+    expect(apptDay.googleEvents[0]).toMatchObject({
+      ownerUsername: 'thiago',
+      title: 'Dentista',
+      location: 'Clínica Centro',
+      hiddenTitle: false,
+    });
+
+    // Now Thiago hides his event titles from partner
+    const hidePrefs = await app.inject({
+      method: 'PATCH',
+      url: '/api/calendar/google/preferences',
+      headers: { cookie: thiagoCookie },
+      payload: {
+        targetCalendarId: 'primary',
+        freebusyCalendarIds: ['primary'],
+        shareEventTitles: false,
+      },
+    });
+    expect(hidePrefs.statusCode).toBe(200);
+    expect(hidePrefs.json<GoogleCalendarStatusDto>().shareEventTitles).toBe(false);
+
+    // Nathaly sees masked "Ocupado" with null location
+    const nathalyRes = await app.inject({
+      method: 'GET',
+      url: '/api/calendar/month?month=2026-06&tz=America/Sao_Paulo',
+      headers: { cookie: nathalyCookie },
+    });
+    const maskedEvent = nathalyRes
+      .json<CalendarMonthResponseDto>()
+      .days.find((d) => d.date === '2026-06-15')!.googleEvents[0]!;
+    expect(maskedEvent.title).toBe('Ocupado');
+    expect(maskedEvent.location).toBeNull();
+    expect(maskedEvent.hiddenTitle).toBe(true);
+
+    // Thiago still sees his own event title
+    const thiagoRes = await app.inject({
+      method: 'GET',
+      url: '/api/calendar/month?month=2026-06&tz=America/Sao_Paulo',
+      headers: { cookie: thiagoCookie },
+    });
+    const ownEvent = thiagoRes
+      .json<CalendarMonthResponseDto>()
+      .days.find((d) => d.date === '2026-06-15')!.googleEvents[0]!;
+    expect(ownEvent.title).toBe('Dentista');
+    expect(ownEvent.hiddenTitle).toBe(false);
 
     await app.close();
   });

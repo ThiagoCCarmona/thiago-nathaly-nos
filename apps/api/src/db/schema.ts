@@ -138,6 +138,7 @@ export const counters = pgTable('counters', {
     .notNull()
     .default('pink'),
   isPublic: boolean('is_public').notNull().default(true),
+  showInCalendar: boolean('show_in_calendar').notNull().default(true),
   sortOrder: integer('sort_order').notNull().default(0),
   updatedAt: timestamp('updated_at', { withTimezone: true })
     .notNull()
@@ -484,6 +485,7 @@ export const googleIntegrations = pgTable('google_integrations', {
     .$type<string[]>()
     .notNull()
     .default(['primary']),
+  shareEventTitles: boolean('share_event_titles').notNull().default(true),
   updatedAt: timestamp('updated_at', { withTimezone: true })
     .notNull()
     .defaultNow(),

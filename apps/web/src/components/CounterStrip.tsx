@@ -7,6 +7,7 @@ import {
   Pencil,
   RotateCcw,
 } from 'lucide-react';
+import { formatIsoDatePtBr } from '../lib/dates';
 
 export interface CounterStripProps {
   counters: readonly CounterDto[];
@@ -70,14 +71,6 @@ function CounterIcon({ mode, className }: { mode: CounterMode; className: string
       className={className}
     />
   );
-}
-
-function formatIsoDatePtBr(isoDate: string): string {
-  const parts = isoDate.split('-');
-  if (parts.length !== 3) {
-    return isoDate;
-  }
-  return `${parts[2]}/${parts[1]}/${parts[0]}`;
 }
 
 function getDayUnit(days: number, mode: CounterMode): string {

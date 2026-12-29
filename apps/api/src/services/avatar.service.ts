@@ -9,6 +9,7 @@ import {
   type FrameConfig,
   type PartnerAvatarProfile,
   type PresetAvatarFrame,
+  type UpdateAvatarFrameInput,
   type UpdatePartnerAvatarInput,
 } from '@nos/shared';
 import { asc, desc, eq, inArray } from 'drizzle-orm';
@@ -71,6 +72,17 @@ export interface UpdatePartnerAvatarRecordInput {
   activeFrameId?: string | null;
 }
 
+export interface UpdateAvatarFrameRecordInput {
+  name?: string;
+  config?: FrameConfig;
+  overlayMediaId?: string | null;
+}
+
+export type UpdateCustomFrameResult =
+  | { status: 'updated'; frame: AvatarFrameRecord }
+  | { status: 'not_found' }
+  | { status: 'cannot_edit_preset' };
+
 export type DeleteCustomFrameResult =
   | 'deleted'
   | 'not_found'
@@ -98,6 +110,10 @@ export interface AvatarRepository {
   listFrames(): Promise<AvatarFrameRecord[]>;
   findFrameById(id: string): Promise<AvatarFrameRecord | null>;
   createFrame(input: CreateAvatarFrameRecordInput): Promise<AvatarFrameRecord>;
+  updateCustomFrame(
+    id: string,
+    input: UpdateAvatarFrameRecordInput,
+  ): Promise<UpdateCustomFrameResult>;
   deleteCustomFrame(id: string): Promise<DeleteCustomFrameResult>;
 }
 
@@ -112,6 +128,10 @@ export interface AvatarService {
   createCustomFrame(
     createdBy: string,
     input: CreateAvatarFrameInput,
+  ): Promise<AvatarFrameDto>;
+  updateCustomFrame(
+    id: string,
+    input: UpdateAvatarFrameInput,
   ): Promise<AvatarFrameDto>;
   deleteCustomFrame(id: string): Promise<DeleteCustomFrameResult>;
 }
@@ -422,6 +442,68 @@ export function createPgAvatarRepository(db: AppDatabase): AvatarRepository {
       return row;
     },
 
+    async updateCustomFrame(
+      id: string,
+      input: UpdateAvatarFrameRecordInput,
+    ): Promise<UpdateCustomFrameResult> {
+      if (!isUuid(id)) {
+        return { status: 'not_found' };
+      }
+
+      return db.transaction(async (tx) => {
+        const [existing] = await tx
+          .select({
+            id: avatarFrames.id,
+            name: avatarFrames.name,
+            isPreset: avatarFrames.isPreset,
+            config: avatarFrames.configJson,
+            overlayMediaId: avatarFrames.overlayMediaId,
+            createdBy: avatarFrames.createdBy,
+            createdAt: avatarFrames.createdAt,
+          })
+          .from(avatarFrames)
+          .where(eq(avatarFrames.id, id))
+          .for('update');
+
+        if (!existing) {
+          return { status: 'not_found' };
+        }
+        if (existing.isPreset) {
+          return { status: 'cannot_edit_preset' };
+        }
+
+        const updates: Partial<typeof avatarFrames.$inferInsert> = {};
+        if (input.name !== undefined) updates.name = input.name;
+        if (input.config !== undefined) updates.configJson = input.config;
+        if (input.overlayMediaId !== undefined) {
+          updates.overlayMediaId = input.overlayMediaId;
+        }
+
+        if (Object.keys(updates).length === 0) {
+          return { status: 'updated', frame: existing };
+        }
+
+        const [updated] = await tx
+          .update(avatarFrames)
+          .set(updates)
+          .where(eq(avatarFrames.id, id))
+          .returning({
+            id: avatarFrames.id,
+            name: avatarFrames.name,
+            isPreset: avatarFrames.isPreset,
+            config: avatarFrames.configJson,
+            overlayMediaId: avatarFrames.overlayMediaId,
+            createdBy: avatarFrames.createdBy,
+            createdAt: avatarFrames.createdAt,
+          });
+
+        if (!updated) {
+          return { status: 'not_found' };
+        }
+        return { status: 'updated', frame: updated };
+      });
+    },
+
     async deleteCustomFrame(id: string): Promise<DeleteCustomFrameResult> {
       if (!isUuid(id)) {
         return 'not_found';
@@ -526,6 +608,31 @@ export function createAvatarService(
         createdBy,
       });
       return toAvatarFrameDto(created);
+    },
+
+    async updateCustomFrame(
+      id: string,
+      input: UpdateAvatarFrameInput,
+    ): Promise<AvatarFrameDto> {
+      if (input.overlayMediaId !== undefined && input.overlayMediaId !== null) {
+        await validateFrameOverlayMediaId(mediaRepo, input.overlayMediaId);
+      }
+
+      const patch: UpdateAvatarFrameRecordInput = {};
+      if (input.name !== undefined) patch.name = input.name;
+      if (input.config !== undefined) patch.config = input.config;
+      if (input.overlayMediaId !== undefined) {
+        patch.overlayMediaId = input.overlayMediaId;
+      }
+
+      const result = await repo.updateCustomFrame(id, patch);
+      if (result.status === 'not_found') {
+        throw new AvatarNotFoundError('Moldura não encontrada');
+      }
+      if (result.status === 'cannot_edit_preset') {
+        throw new AvatarValidationError('Molduras padrão não podem ser editadas');
+      }
+      return toAvatarFrameDto(result.frame);
     },
 
     async deleteCustomFrame(id: string): Promise<DeleteCustomFrameResult> {

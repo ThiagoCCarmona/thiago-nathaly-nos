@@ -139,23 +139,74 @@ describe('GeminiService', () => {
     expect(generateContentFn).toHaveBeenCalledTimes(1);
     const callParams = generateContentFn.mock.calls[0]?.[0];
     expect(callParams?.model).toBe('gemini-2.5-flash');
-    expect(callParams?.config?.tools).toEqual([{ googleSearch: {} }]);
+    expect(callParams?.config?.tools).toEqual([{ googleMaps: {} }]);
     expect(callParams?.config?.responseMimeType).toBeUndefined();
     expect(JSON.stringify(callParams?.contents)).toContain('São Paulo - SP');
     expect(JSON.stringify(callParams?.contents)).toContain('Pizzaria Antiga');
 
     expect(result.suggestions).toHaveLength(2);
     expect(result.suggestions[0]?.url).toBe('https://cantina.example.com');
+    expect(result.suggestions[0]?.mapsUrl).toBe(
+      'https://maps.google.com/?q=cantina',
+    );
     expect(result.suggestions[0]?.sources).toEqual([
       { title: 'Site Oficial', url: 'https://cantina.example.com/cardapio' },
     ]);
     expect(result.suggestions[1]?.url).toBeNull();
+    expect(result.suggestions[1]?.mapsUrl).toContain(
+      'https://www.google.com/maps/search/?api=1&query=',
+    );
+    expect(result.suggestions[1]?.mapsUrl).toContain('Bistr');
     expect(result.suggestions[1]?.sources).toEqual([]);
 
     expect(result.groundingSources).toEqual([
       { title: 'Guia Gastronômico SP', url: 'https://guia.example.com/sp' },
       { title: 'Mapa Cantina', url: 'https://maps.google.com/?q=cantina' },
     ]);
+  });
+
+  it('falls back to googleSearch when googleMaps grounding fails and still attaches a guaranteed Google Maps search link', async () => {
+    const generateContentFn = vi
+      .fn<GeminiGenerateContentFn>()
+      .mockRejectedValueOnce(new Error('googleMaps tool unsupported'))
+      .mockResolvedValueOnce({
+        text: JSON.stringify({
+          suggestions: [
+            {
+              title: 'Osteria da Praça',
+              notes: 'Massa fresca',
+              neighborhood: 'Jardins',
+              budgetTier: '$$',
+              tags: ['italiano'],
+              url: 'https://osteria.example.com',
+              mapsUrl: null,
+              sources: [],
+            },
+          ],
+        }),
+      });
+
+    const service = createGeminiService({
+      env: { GEMINI_API_KEY: 'test-key', GEMINI_MODEL: 'gemini-2.5-flash' },
+      generateContentFn,
+    });
+
+    const result = await service.generateFoodSuggestions({
+      regionCity: 'São Paulo - SP',
+      existingTitles: [],
+      existingTags: [],
+    });
+
+    expect(generateContentFn).toHaveBeenCalledTimes(2);
+    expect(generateContentFn.mock.calls[0]?.[0].config?.tools).toEqual([
+      { googleMaps: {} },
+    ]);
+    expect(generateContentFn.mock.calls[1]?.[0].config?.tools).toEqual([
+      { googleSearch: {} },
+    ]);
+    expect(result.suggestions[0]?.mapsUrl).toBe(
+      'https://www.google.com/maps/search/?api=1&query=Osteria%20da%20Pra%C3%A7a%2C%20Jardins%2C%20S%C3%A3o%20Paulo%20-%20SP',
+    );
   });
 
   it('does not enable googleSearch for date and gift suggestions and uses JSON mime type', async () => {

@@ -8,6 +8,7 @@ import type {
 } from '@nos/shared';
 import {
   AlertCircle,
+  CalendarDays,
   Globe,
   Heart,
   ImagePlus,
@@ -29,6 +30,7 @@ import {
 } from 'react';
 import { Link } from 'react-router-dom';
 import { CounterStrip } from '../components/CounterStrip';
+import { DateInputBr } from '../components/DateInputBr';
 import { FramedAvatar } from '../components/FramedAvatar';
 import {
   PhotoLightbox,
@@ -53,6 +55,7 @@ interface CounterFormState {
   referenceDate: string;
   accentColor: AccentColor;
   isPublic: boolean;
+  showInCalendar: boolean;
 }
 
 const QUICK_LINKS = [
@@ -97,6 +100,7 @@ export function HomePage() {
     referenceDate: getLocalTodayIsoDate(),
     accentColor: 'pink',
     isPublic: true,
+    showInCalendar: true,
   }));
 
   // Post composer state
@@ -171,6 +175,7 @@ export function HomePage() {
       referenceDate: getLocalTodayIsoDate(),
       accentColor: 'pink',
       isPublic: true,
+      showInCalendar: true,
     });
     setCounterFormOpen(true);
   }
@@ -185,6 +190,7 @@ export function HomePage() {
       referenceDate: counter.referenceDate,
       accentColor: counter.accentColor,
       isPublic: counter.isPublic,
+      showInCalendar: counter.showInCalendar ?? true,
     });
     setCounterFormOpen(true);
   }
@@ -218,6 +224,7 @@ export function HomePage() {
               referenceDate: counterForm.referenceDate,
               accentColor: counterForm.accentColor,
               isPublic: counterForm.isPublic,
+              showInCalendar: counterForm.showInCalendar,
             }),
           },
         );
@@ -233,6 +240,7 @@ export function HomePage() {
             referenceDate: counterForm.referenceDate,
             accentColor: counterForm.accentColor,
             isPublic: counterForm.isPublic,
+            showInCalendar: counterForm.showInCalendar,
             sortOrder: counters.length,
           }),
         });
@@ -659,17 +667,15 @@ export function HomePage() {
                 >
                   Data de referência
                 </label>
-                <input
+                <DateInputBr
                   id="counter-date"
-                  type="date"
                   value={counterForm.referenceDate}
-                  onChange={(e) =>
+                  onChange={(next) =>
                     setCounterForm((prev) => ({
                       ...prev,
-                      referenceDate: e.target.value,
+                      referenceDate: next,
                     }))
                   }
-                  className="nos-input tabular-nums-nos"
                 />
               </div>
             </div>
@@ -703,29 +709,55 @@ export function HomePage() {
                 ))}
               </div>
 
-              <button
-                type="button"
-                aria-pressed={counterForm.isPublic}
-                onClick={() =>
-                  setCounterForm((prev) => ({
-                    ...prev,
-                    isPublic: !prev.isPublic,
-                  }))
-                }
-                className={[
-                  'inline-flex min-h-[44px] items-center gap-2 rounded-[12px] border px-3.5 text-[13px] font-medium transition-colors',
-                  counterForm.isPublic
-                    ? 'border-[rgba(56,189,248,0.36)] bg-[var(--nos-blue-soft)] text-[var(--nos-blue-text)]'
-                    : 'border-[var(--nos-border-subtle)] bg-[var(--nos-canvas)] text-[var(--nos-ink-secondary)]',
-                ].join(' ')}
-              >
-                {counterForm.isPublic ? (
-                  <Globe size={15} strokeWidth={1.75} aria-hidden="true" />
-                ) : (
-                  <Lock size={15} strokeWidth={1.75} aria-hidden="true" />
-                )}
-                <span>{counterForm.isPublic ? 'Público na vitrine' : 'Apenas privado'}</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  aria-pressed={counterForm.showInCalendar}
+                  onClick={() =>
+                    setCounterForm((prev) => ({
+                      ...prev,
+                      showInCalendar: !prev.showInCalendar,
+                    }))
+                  }
+                  className={[
+                    'inline-flex min-h-[44px] items-center gap-2 rounded-[12px] border px-3.5 text-[13px] font-medium transition-colors',
+                    counterForm.showInCalendar
+                      ? 'border-[rgba(255,77,148,0.36)] bg-[var(--nos-pink-soft)] text-[var(--nos-pink-text)]'
+                      : 'border-[var(--nos-border-subtle)] bg-[var(--nos-canvas)] text-[var(--nos-ink-secondary)]',
+                  ].join(' ')}
+                >
+                  <CalendarDays size={15} strokeWidth={1.75} aria-hidden="true" />
+                  <span>
+                    {counterForm.showInCalendar
+                      ? 'Mostrar no calendário'
+                      : 'Oculto no calendário'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  aria-pressed={counterForm.isPublic}
+                  onClick={() =>
+                    setCounterForm((prev) => ({
+                      ...prev,
+                      isPublic: !prev.isPublic,
+                    }))
+                  }
+                  className={[
+                    'inline-flex min-h-[44px] items-center gap-2 rounded-[12px] border px-3.5 text-[13px] font-medium transition-colors',
+                    counterForm.isPublic
+                      ? 'border-[rgba(56,189,248,0.36)] bg-[var(--nos-blue-soft)] text-[var(--nos-blue-text)]'
+                      : 'border-[var(--nos-border-subtle)] bg-[var(--nos-canvas)] text-[var(--nos-ink-secondary)]',
+                  ].join(' ')}
+                >
+                  {counterForm.isPublic ? (
+                    <Globe size={15} strokeWidth={1.75} aria-hidden="true" />
+                  ) : (
+                    <Lock size={15} strokeWidth={1.75} aria-hidden="true" />
+                  )}
+                  <span>{counterForm.isPublic ? 'Público na vitrine' : 'Apenas privado'}</span>
+                </button>
+              </div>
             </div>
 
             {counterError ? (

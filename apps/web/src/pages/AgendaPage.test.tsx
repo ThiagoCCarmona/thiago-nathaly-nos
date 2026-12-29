@@ -48,6 +48,19 @@ const baseMonth: CalendarMonthResponseDto = {
       kind: 'free_all_day',
       freeWindows: [{ start: '00:00', end: '24:00' }],
       events: [],
+      googleEvents: [],
+      counters: [
+        {
+          id: 'cnt-1',
+          title: 'Dias juntos',
+          mode: 'count_up',
+          referenceDate: '2024-12-12',
+          accentColor: 'pink',
+          isAnniversary: true,
+          anniversaryYears: 2,
+        },
+      ],
+      holidays: [],
       manualBusyBy: [],
     },
     {
@@ -55,6 +68,20 @@ const baseMonth: CalendarMonthResponseDto = {
       kind: 'free_couple_window',
       freeWindows: [{ start: '18:00', end: '23:00' }],
       events: [],
+      googleEvents: [
+        {
+          id: 'thiago:g-1',
+          ownerUsername: 'thiago',
+          title: 'Dentista',
+          startsAt: '2026-12-15T12:00:00.000Z',
+          endsAt: '2026-12-15T13:30:00.000Z',
+          allDay: false,
+          location: 'Clínica Centro',
+          hiddenTitle: false,
+        },
+      ],
+      counters: [],
+      holidays: [],
       manualBusyBy: [],
     },
     {
@@ -65,6 +92,9 @@ const baseMonth: CalendarMonthResponseDto = {
         { start: '21:00', end: '24:00' },
       ],
       events: [sampleEvent],
+      googleEvents: [],
+      counters: [],
+      holidays: [],
       manualBusyBy: [],
     },
     {
@@ -72,7 +102,20 @@ const baseMonth: CalendarMonthResponseDto = {
       kind: 'busy',
       freeWindows: [],
       events: [],
+      googleEvents: [],
+      counters: [],
+      holidays: [],
       manualBusyBy: ['thiago'],
+    },
+    {
+      date: '2026-12-25',
+      kind: 'free_all_day',
+      freeWindows: [{ start: '00:00', end: '24:00' }],
+      events: [],
+      googleEvents: [],
+      counters: [],
+      holidays: [{ name: 'Natal', source: 'brazil' }],
+      manualBusyBy: [],
     },
   ],
   googleWarnings: [],
@@ -86,6 +129,7 @@ const baseGoogleStatus: GoogleCalendarStatusDto = {
   ],
   targetCalendarId: 'primary',
   freebusyCalendarIds: ['primary'],
+  shareEventTitles: true,
   calendars: [
     { id: 'primary', summary: 'Principal', primary: true },
     { id: 'work', summary: 'Trabalho', primary: false },
@@ -178,8 +222,23 @@ describe('AgendaPage', () => {
     expect(eventDayBtn).toBeInTheDocument();
     expect(busyDayBtn).toBeInTheDocument();
 
-    // Default selected day is today (2026-12-15) -> shows 18:00–23:00 free window
+    // Default selected day is today (2026-12-15) -> shows dd/mm/yyyy date, free window, and Google appointment
+    expect(screen.getByText(/15\/12\/2026/)).toBeInTheDocument();
     expect(screen.getByText('18:00–23:00')).toBeInTheDocument();
+    expect(screen.getByText('Dentista')).toBeInTheDocument();
+    expect(screen.getByText(/clínica centro/i)).toBeInTheDocument();
+
+    // Select holiday day (2026-12-25): marked Feriado · Natal and remains Dia inteiro livre
+    const holidayBtn = screen.getByRole('button', {
+      name: /25 de dezembro.*dia inteiro livre.*feriado: natal/i,
+    });
+    await user.click(holidayBtn);
+    expect(await screen.findByText(/feriado · natal/i)).toBeInTheDocument();
+
+    // Select counter anniversary day (2026-12-12)
+    await user.click(freeAllDayBtn);
+    expect(await screen.findByText('Dias juntos')).toBeInTheDocument();
+    expect(screen.getByText(/aniversário de 2 anos/i)).toBeInTheDocument();
 
     // Select day with couple event
     await user.click(eventDayBtn);
@@ -464,11 +523,14 @@ describe('AgendaPage', () => {
           const payload = JSON.parse(String(init?.body ?? '{}')) as {
             targetCalendarId: string;
             freebusyCalendarIds: string[];
+            shareEventTitles?: boolean;
           };
           currentStatus = {
             ...currentStatus,
             targetCalendarId: payload.targetCalendarId,
             freebusyCalendarIds: payload.freebusyCalendarIds,
+            shareEventTitles:
+              payload.shareEventTitles ?? currentStatus.shareEventTitles,
           };
           return jsonResponse(currentStatus);
         }
@@ -511,6 +573,11 @@ describe('AgendaPage', () => {
     );
     await user.click(screen.getByRole('checkbox', { name: /trabalho/i }));
     await user.click(
+      screen.getByRole('checkbox', {
+        name: /mostrar títulos dos meus compromissos/i,
+      }),
+    );
+    await user.click(
       screen.getByRole('button', { name: /salvar preferências/i }),
     );
 
@@ -522,6 +589,7 @@ describe('AgendaPage', () => {
           body: JSON.stringify({
             targetCalendarId: 'work',
             freebusyCalendarIds: ['primary', 'work'],
+            shareEventTitles: false,
           }),
         }),
       );
@@ -563,6 +631,9 @@ describe('AgendaPage', () => {
           kind: 'free_all_day',
           freeWindows: [{ start: '00:00', end: '24:00' }],
           events: [],
+          googleEvents: [],
+          counters: [],
+          holidays: [{ name: 'Confraternização Universal', source: 'brazil' }],
           manualBusyBy: [],
         },
       ],
@@ -652,6 +723,7 @@ describe('AgendaPage', () => {
       ],
       targetCalendarId: 'primary',
       freebusyCalendarIds: ['primary'],
+      shareEventTitles: true,
       calendars: [
         { id: 'thiago@gmail.com', summary: 'Minha Agenda', primary: true },
         { id: 'work@group.calendar.google.com', summary: 'Trabalho', primary: false },
@@ -678,11 +750,14 @@ describe('AgendaPage', () => {
           const payload = JSON.parse(String(init?.body ?? '{}')) as {
             targetCalendarId: string;
             freebusyCalendarIds: string[];
+            shareEventTitles?: boolean;
           };
           currentStatus = {
             ...currentStatus,
             targetCalendarId: payload.targetCalendarId,
             freebusyCalendarIds: payload.freebusyCalendarIds,
+            shareEventTitles:
+              payload.shareEventTitles ?? currentStatus.shareEventTitles,
           };
           return jsonResponse(currentStatus);
         }
@@ -717,6 +792,7 @@ describe('AgendaPage', () => {
           body: JSON.stringify({
             targetCalendarId: 'thiago@gmail.com',
             freebusyCalendarIds: [],
+            shareEventTitles: true,
           }),
         }),
       );
@@ -751,7 +827,7 @@ describe('AgendaPage', () => {
     await user.click(screen.getByRole('checkbox', { name: /dia inteiro/i }));
     const endDateInput = screen.getByLabelText(/data de término/i);
     await user.clear(endDateInput);
-    await user.type(endDateInput, '2026-12-10');
+    await user.type(endDateInput, '10/12/2026');
 
     await user.click(screen.getByRole('button', { name: /salvar evento/i }));
 

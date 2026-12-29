@@ -3,15 +3,20 @@ import {
   classifyCalendarDay,
   computeFreeIntervals,
   formatMinutesToHhmm,
+  getBrazilianNationalHolidays,
   parseHhmmToMinutes,
+  resolveCountersForCalendarDate,
   usernameSchema,
   type AuthUser,
+  type CalendarCounterSource,
   type CalendarDaySummary,
+  type CalendarHolidayDto,
   type CalendarMonthResponseDto,
   type CoupleEventDto,
   type CoupleUsername,
   type CoupleWindowSettings,
   type CreateCoupleEventInput,
+  type GoogleCalendarEventDto,
   type GoogleCalendarListItem,
   type GoogleCalendarStatusDto,
   type MinuteInterval,
@@ -31,10 +36,12 @@ import {
 import { decryptSecret, encryptSecret } from '../lib/crypto.js';
 import {
   DEFAULT_CALENDAR_TIMEZONE,
+  isHolidayCalendarId,
   parseAllDayEndDateExclusive,
   parseAllDayStartDate,
   resolveAllDayDateBounds,
   type GoogleCalendarClient,
+  type GoogleCalendarRawEvent,
   type GoogleEventPayload,
 } from './google-calendar.client.js';
 import { isUuid } from './media.service.js';
@@ -114,6 +121,7 @@ export interface GoogleIntegrationRecord {
   encryptedRefreshToken: string;
   targetCalendarId: string;
   freebusyCalendarIds: string[];
+  shareEventTitles: boolean;
   updatedAt: Date;
 }
 
@@ -185,6 +193,7 @@ export interface CalendarRepository {
     encryptedRefreshToken: string;
     targetCalendarId?: string;
     freebusyCalendarIds?: string[];
+    shareEventTitles?: boolean;
   }): Promise<GoogleIntegrationRecord>;
   updateGooglePreferences(
     userId: string,
@@ -232,6 +241,7 @@ export interface CalendarServiceOptions {
     id: string,
     viewerUserId: string,
   ) => Promise<{ id: string; isSecret?: boolean } | null>;
+  listCounters?: () => Promise<CalendarCounterSource[]>;
   now?: () => Date;
 }
 
@@ -259,6 +269,7 @@ export interface CalendarService {
     month: string;
     tz?: string;
     refresh?: boolean;
+    viewerUsername?: CoupleUsername;
   }): Promise<CalendarMonthResponseDto>;
   setManualBusyDay(
     userId: string,
@@ -520,16 +531,33 @@ function normalizeCalendarIdList(ids: readonly string[]): string[] {
 }
 
 function eventMatchesAllDayDate(
-  event: CoupleEventRecord,
+  event: { startsAt: Date | string; endsAt: Date | string },
   date: string,
   timeZone: string = DEFAULT_CALENDAR_TIMEZONE,
 ): boolean {
+  const startIso =
+    typeof event.startsAt === 'string'
+      ? event.startsAt
+      : event.startsAt.toISOString();
+  const endIso =
+    typeof event.endsAt === 'string'
+      ? event.endsAt
+      : event.endsAt.toISOString();
   const { startDate, endDateExclusive } = resolveAllDayDateBounds(
-    event.startsAt.toISOString(),
-    event.endsAt.toISOString(),
+    startIso,
+    endIso,
     timeZone,
   );
   return date >= startDate && date < endDateExclusive;
+}
+
+function normalizeHolidayKey(name: string): string {
+  return name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
 }
 
 /** PostgreSQL-backed CalendarRepository powered by Drizzle ORM. */
@@ -646,6 +674,7 @@ export function createPgCalendarRepository(
           encryptedRefreshToken: googleIntegrations.encryptedRefreshToken,
           targetCalendarId: googleIntegrations.targetCalendarId,
           freebusyCalendarIds: googleIntegrations.freebusyCalendarIdsJson,
+          shareEventTitles: googleIntegrations.shareEventTitles,
           updatedAt: googleIntegrations.updatedAt,
         })
         .from(googleIntegrations);
@@ -671,6 +700,7 @@ export function createPgCalendarRepository(
           encryptedRefreshToken: googleIntegrations.encryptedRefreshToken,
           targetCalendarId: googleIntegrations.targetCalendarId,
           freebusyCalendarIds: googleIntegrations.freebusyCalendarIdsJson,
+          shareEventTitles: googleIntegrations.shareEventTitles,
           updatedAt: googleIntegrations.updatedAt,
         })
         .from(googleIntegrations)
@@ -692,6 +722,7 @@ export function createPgCalendarRepository(
       const now = new Date();
       const targetCalendarId = input.targetCalendarId ?? 'primary';
       const freebusyCalendarIds = input.freebusyCalendarIds ?? ['primary'];
+      const shareEventTitles = input.shareEventTitles ?? true;
 
       const [row] = await db
         .insert(googleIntegrations)
@@ -701,6 +732,7 @@ export function createPgCalendarRepository(
           encryptedRefreshToken: input.encryptedRefreshToken,
           targetCalendarId,
           freebusyCalendarIdsJson: freebusyCalendarIds,
+          shareEventTitles,
           updatedAt: now,
         })
         .onConflictDoUpdate({
@@ -715,6 +747,9 @@ export function createPgCalendarRepository(
             ...(input.freebusyCalendarIds !== undefined
               ? { freebusyCalendarIdsJson: input.freebusyCalendarIds }
               : {}),
+            ...(input.shareEventTitles !== undefined
+              ? { shareEventTitles: input.shareEventTitles }
+              : {}),
           },
         })
         .returning({
@@ -723,6 +758,7 @@ export function createPgCalendarRepository(
           encryptedRefreshToken: googleIntegrations.encryptedRefreshToken,
           targetCalendarId: googleIntegrations.targetCalendarId,
           freebusyCalendarIds: googleIntegrations.freebusyCalendarIdsJson,
+          shareEventTitles: googleIntegrations.shareEventTitles,
           updatedAt: googleIntegrations.updatedAt,
         });
 
@@ -749,6 +785,9 @@ export function createPgCalendarRepository(
         .set({
           targetCalendarId: input.targetCalendarId,
           freebusyCalendarIdsJson: input.freebusyCalendarIds,
+          ...(input.shareEventTitles !== undefined
+            ? { shareEventTitles: input.shareEventTitles }
+            : {}),
           updatedAt: new Date(),
         })
         .where(eq(googleIntegrations.userId, userId))
@@ -758,6 +797,7 @@ export function createPgCalendarRepository(
           encryptedRefreshToken: googleIntegrations.encryptedRefreshToken,
           targetCalendarId: googleIntegrations.targetCalendarId,
           freebusyCalendarIds: googleIntegrations.freebusyCalendarIdsJson,
+          shareEventTitles: googleIntegrations.shareEventTitles,
           updatedAt: googleIntegrations.updatedAt,
         });
 
@@ -1025,12 +1065,22 @@ export function createCalendarService(
   repo: CalendarRepository,
   options: CalendarServiceOptions,
 ): CalendarService {
-  const { env, googleClient, pushService, findAccessibleIdeaById } = options;
+  const {
+    env,
+    googleClient,
+    pushService,
+    findAccessibleIdeaById,
+    listCounters,
+  } = options;
   const nowFn = options.now ?? (() => new Date());
 
   const freeBusyCache = new Map<
     string,
     { expiresAtMs: number; busy: { start: string; end: string }[] }
+  >();
+  const eventsCache = new Map<
+    string,
+    { expiresAtMs: number; events: GoogleCalendarRawEvent[] }
   >();
 
   function cachePrefixForUser(userId: string): string {
@@ -1052,6 +1102,11 @@ export function createCalendarService(
     for (const key of freeBusyCache.keys()) {
       if (key.startsWith(prefix)) {
         freeBusyCache.delete(key);
+      }
+    }
+    for (const key of eventsCache.keys()) {
+      if (key.startsWith(prefix)) {
+        eventsCache.delete(key);
       }
     }
   }
@@ -1251,6 +1306,7 @@ export function createCalendarService(
         partners,
         targetCalendarId: currentIntegration?.targetCalendarId ?? null,
         freebusyCalendarIds: currentIntegration?.freebusyCalendarIds ?? [],
+        shareEventTitles: currentIntegration?.shareEventTitles ?? true,
         calendars,
         calendarsError,
         windows,
@@ -1264,6 +1320,9 @@ export function createCalendarService(
       const normalized = {
         targetCalendarId: input.targetCalendarId.trim(),
         freebusyCalendarIds: normalizeCalendarIdList(input.freebusyCalendarIds),
+        ...(input.shareEventTitles !== undefined
+          ? { shareEventTitles: input.shareEventTitles }
+          : {}),
       };
       const updated = await repo.updateGooglePreferences(userId, normalized);
       if (!updated) {
@@ -1296,16 +1355,36 @@ export function createCalendarService(
       );
       const eventQueryEnd = new Date(lastDay.endUtcMs + 24 * 60 * 60 * 1000);
 
-      const [windows, orderedPartners, manualBusyRows, events] =
+      const [windows, orderedPartners, manualBusyRows, events, allCounters] =
         await Promise.all([
           repo.getWindows(),
           getPartnerIntegrationsOrdered(),
           repo.listManualBusyDays(firstDay.date, lastDay.date),
           repo.listEventsOverlapping(eventQueryStart, eventQueryEnd),
+          listCounters ? listCounters().catch(() => []) : Promise.resolve([]),
         ]);
+
+      const syncedIdsByPartner: Record<CoupleUsername, Set<string>> = {
+        thiago: new Set(
+          events
+            .map((e) => e.googleEventIdThiago)
+            .filter((id): id is string => Boolean(id)),
+        ),
+        nathaly: new Set(
+          events
+            .map((e) => e.googleEventIdNathaly)
+            .filter((id): id is string => Boolean(id)),
+        ),
+      };
 
       const googleWarnings: string[] = [];
       const googleBusyMs: Array<{ startMs: number; endMs: number }> = [];
+      const googlePartnerEvents: Array<{
+        ownerUsername: CoupleUsername;
+        shareEventTitles: boolean;
+        event: GoogleCalendarRawEvent;
+      }> = [];
+      const googleHolidayEvents: GoogleCalendarRawEvent[] = [];
       const nowMs = nowFn().getTime();
       const configured = googleClient.isConfigured();
 
@@ -1327,47 +1406,127 @@ export function createCalendarService(
           continue;
         }
 
-        const cacheKey = buildFreeBusyCacheKey(
+        // Exclude Google holiday calendars from freeBusy so holidays never mark a day busy.
+        const busyCalendarIds = calendarIds.filter(
+          (id) => !isHolidayCalendarId(id),
+        );
+
+        let refreshToken: string | null = null;
+        const getRefreshToken = (): string => {
+          if (refreshToken === null) {
+            refreshToken = decryptSecret(
+              entry.integration!.encryptedRefreshToken,
+              env.ENCRYPTION_KEY,
+            );
+          }
+          return refreshToken;
+        };
+
+        if (busyCalendarIds.length > 0) {
+          const cacheKey = buildFreeBusyCacheKey(
+            entry.user.id,
+            input.month,
+            timezone,
+            busyCalendarIds,
+          );
+          const cached = freeBusyCache.get(cacheKey);
+          let slots: { start: string; end: string }[] | null = null;
+
+          if (cached && cached.expiresAtMs > nowMs && !input.refresh) {
+            slots = cached.busy;
+          } else {
+            try {
+              slots = await googleClient.queryFreeBusy(getRefreshToken(), {
+                timeMin: monthStartUtc.toISOString(),
+                timeMax: monthEndUtc.toISOString(),
+                calendarIds: busyCalendarIds,
+              });
+              freeBusyCache.set(cacheKey, {
+                expiresAtMs: nowMs + FREEBUSY_CACHE_TTL_MS,
+                busy: slots,
+              });
+            } catch {
+              googleWarnings.push(
+                `Não foi possível consultar a agenda Google de ${label}.`,
+              );
+            }
+          }
+
+          if (slots) {
+            for (const slot of slots) {
+              const startMs = Date.parse(slot.start);
+              const endMs = Date.parse(slot.end);
+              if (
+                Number.isFinite(startMs) &&
+                Number.isFinite(endMs) &&
+                endMs > startMs
+              ) {
+                googleBusyMs.push({ startMs, endMs });
+              }
+            }
+          }
+        }
+
+        const eventsCacheKey = buildFreeBusyCacheKey(
           entry.user.id,
           input.month,
           timezone,
           calendarIds,
         );
-        const cached = freeBusyCache.get(cacheKey);
-        let slots: { start: string; end: string }[];
+        const cachedEvents = eventsCache.get(eventsCacheKey);
+        let rawEvents: GoogleCalendarRawEvent[] | null = null;
 
-        if (cached && cached.expiresAtMs > nowMs && !input.refresh) {
-          slots = cached.busy;
+        if (cachedEvents && cachedEvents.expiresAtMs > nowMs && !input.refresh) {
+          rawEvents = cachedEvents.events;
         } else {
           try {
-            const refreshToken = decryptSecret(
-              entry.integration.encryptedRefreshToken,
-              env.ENCRYPTION_KEY,
-            );
-            slots = await googleClient.queryFreeBusy(refreshToken, {
+            rawEvents = await googleClient.listEvents(getRefreshToken(), {
               timeMin: monthStartUtc.toISOString(),
               timeMax: monthEndUtc.toISOString(),
               calendarIds,
             });
-            freeBusyCache.set(cacheKey, {
+            eventsCache.set(eventsCacheKey, {
               expiresAtMs: nowMs + FREEBUSY_CACHE_TTL_MS,
-              busy: slots,
+              events: rawEvents,
             });
           } catch {
             googleWarnings.push(
-              `Não foi possível consultar a agenda Google de ${label}.`,
+              `Não foi possível listar os compromissos do Google Agenda de ${label}.`,
             );
-            continue;
           }
         }
 
-        for (const slot of slots) {
-          const startMs = Date.parse(slot.start);
-          const endMs = Date.parse(slot.end);
-          if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs) {
-            googleBusyMs.push({ startMs, endMs });
+        if (rawEvents) {
+          const syncedIds = syncedIdsByPartner[entry.username];
+          const seenEventKeys = new Set<string>();
+          for (const rawEv of rawEvents) {
+            if (rawEv.isHolidayCalendar) {
+              googleHolidayEvents.push(rawEv);
+              continue;
+            }
+            if (syncedIds.has(rawEv.id)) {
+              continue;
+            }
+            const dedupeKey = `${rawEv.id}|${rawEv.startsAt}`;
+            if (seenEventKeys.has(dedupeKey)) {
+              continue;
+            }
+            seenEventKeys.add(dedupeKey);
+            googlePartnerEvents.push({
+              ownerUsername: entry.username,
+              shareEventTitles: entry.integration.shareEventTitles,
+              event: rawEv,
+            });
           }
         }
+      }
+
+      const monthYear = Number(input.month.slice(0, 4));
+      const brazilHolidaysByDate = new Map<string, string[]>();
+      for (const holiday of getBrazilianNationalHolidays(monthYear)) {
+        const list = brazilHolidaysByDate.get(holiday.date) ?? [];
+        list.push(holiday.name);
+        brazilHolidaysByDate.set(holiday.date, list);
       }
 
       const manualBusyByDate = new Map<string, Set<CoupleUsername>>();
@@ -1429,12 +1588,87 @@ export function createCalendarService(
           }
         }
 
-        const isWeekend = isWeekendIsoDate(day.date);
+        const dayHolidays: CalendarHolidayDto[] = [];
+        const seenHolidayKeys = new Set<string>();
+        for (const brName of brazilHolidaysByDate.get(day.date) ?? []) {
+          const key = normalizeHolidayKey(brName);
+          if (!key || seenHolidayKeys.has(key)) continue;
+          seenHolidayKeys.add(key);
+          dayHolidays.push({ name: brName, source: 'brazil' });
+        }
+        for (const gHoliday of googleHolidayEvents) {
+          const matchesDay = gHoliday.allDay
+            ? eventMatchesAllDayDate(gHoliday, day.date, timezone)
+            : Boolean(
+                computeDayOverlapInterval(
+                  Date.parse(gHoliday.startsAt),
+                  Date.parse(gHoliday.endsAt),
+                  day.startUtcMs,
+                  day.endUtcMs,
+                  timezone,
+                ),
+              );
+          if (!matchesDay) continue;
+          const key = normalizeHolidayKey(gHoliday.summary);
+          if (!key || seenHolidayKeys.has(key)) continue;
+          seenHolidayKeys.add(key);
+          dayHolidays.push({ name: gHoliday.summary, source: 'google' });
+        }
+
+        const dayGoogleEvents: GoogleCalendarEventDto[] = [];
+        for (const item of googlePartnerEvents) {
+          const ev = item.event;
+          const matchesDay = ev.allDay
+            ? eventMatchesAllDayDate(ev, day.date, timezone)
+            : Boolean(
+                computeDayOverlapInterval(
+                  Date.parse(ev.startsAt),
+                  Date.parse(ev.endsAt),
+                  day.startUtcMs,
+                  day.endUtcMs,
+                  timezone,
+                ),
+              );
+          if (!matchesDay) continue;
+          const canSeeTitle =
+            item.shareEventTitles ||
+            (input.viewerUsername !== undefined &&
+              item.ownerUsername === input.viewerUsername);
+          dayGoogleEvents.push({
+            id: `${item.ownerUsername}:${ev.id}`,
+            ownerUsername: item.ownerUsername,
+            title: canSeeTitle ? ev.summary : 'Ocupado',
+            startsAt: ev.startsAt,
+            endsAt: ev.endsAt,
+            allDay: ev.allDay,
+            location: canSeeTitle ? ev.location : null,
+            hiddenTitle: !canSeeTitle,
+          });
+        }
+        dayGoogleEvents.sort((a, b) => {
+          if (a.allDay !== b.allDay) return a.allDay ? -1 : 1;
+          return (
+            Date.parse(a.startsAt) - Date.parse(b.startsAt) ||
+            a.ownerUsername.localeCompare(b.ownerUsername)
+          );
+        });
+
+        const dayCounters = resolveCountersForCalendarDate(
+          allCounters,
+          day.date,
+        );
+
+        const isWeekendOrHoliday =
+          isWeekendIsoDate(day.date) || dayHolidays.length > 0;
         const kind = classifyCalendarDay({
           hasCoupleEvent: dayEvents.length > 0,
           busyIntervals,
-          coupleWindowStartMin: isWeekend ? weekendStartMin : weekdayStartMin,
-          coupleWindowEndMin: isWeekend ? weekendEndMin : weekdayEndMin,
+          coupleWindowStartMin: isWeekendOrHoliday
+            ? weekendStartMin
+            : weekdayStartMin,
+          coupleWindowEndMin: isWeekendOrHoliday
+            ? weekendEndMin
+            : weekdayEndMin,
         });
         const freeWindows = computeFreeIntervals(
           0,
@@ -1450,6 +1684,9 @@ export function createCalendarService(
           kind,
           freeWindows,
           events: dayEvents,
+          googleEvents: dayGoogleEvents,
+          counters: dayCounters,
+          holidays: dayHolidays,
           manualBusyBy: manualUsers,
         };
       });

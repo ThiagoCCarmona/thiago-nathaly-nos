@@ -187,6 +187,7 @@ export async function calendarRoutes(
           month: parsed.data.month,
           tz: parsed.data.tz,
           refresh: parsed.data.refresh === '1',
+          viewerUsername: request.authUser.username,
         });
         return reply.code(200).send(month);
       } catch (err: unknown) {

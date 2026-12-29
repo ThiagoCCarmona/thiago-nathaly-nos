@@ -10,6 +10,7 @@ import {
   ArrowLeft,
   Check,
   ImagePlus,
+  Pencil,
   Sparkles,
   Trash2,
   Upload,
@@ -26,10 +27,18 @@ import {
   type KeyboardEvent,
 } from 'react';
 import { Link } from 'react-router-dom';
-import { FramedAvatar } from '../components/FramedAvatar';
+import {
+  DEFAULT_OVERLAY_SCALE,
+  FramedAvatar,
+  MAX_OVERLAY_SCALE,
+  MIN_OVERLAY_SCALE,
+  resolveOverlayScale,
+} from '../components/FramedAvatar';
 import { useAuth } from '../context/AuthContext';
 import { ApiError, apiFetch, apiUploadImage } from '../lib/api';
 import {
+  MAX_AVATAR_ZOOM,
+  MIN_AVATAR_ZOOM,
   computeSquareCropRect,
   cropImageToSquareBlob,
 } from '../lib/media';
@@ -46,6 +55,7 @@ interface FrameDraftState {
   badgeTextColor: string;
   overlayMediaId: string | null;
   overlayUrl: string | null;
+  overlayScale: number;
 }
 
 const DEFAULT_DRAFT: FrameDraftState = {
@@ -60,6 +70,7 @@ const DEFAULT_DRAFT: FrameDraftState = {
   badgeTextColor: NEON_SUAVE_TOKENS.canvas,
   overlayMediaId: null,
   overlayUrl: null,
+  overlayScale: DEFAULT_OVERLAY_SCALE,
 };
 
 const BORDER_STYLE_OPTIONS: readonly { value: FrameBorderStyle; label: string }[] = [
@@ -97,7 +108,8 @@ export function AvatarStudioPage() {
   const [cropOffsetY, setCropOffsetY] = useState(0);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
 
-  // Custom frame creator state
+  // Custom frame creator / editor state
+  const [editingFrameId, setEditingFrameId] = useState<string | null>(null);
   const [draft, setDraft] = useState<FrameDraftState>(DEFAULT_DRAFT);
   const [uploadingOverlay, setUploadingOverlay] = useState(false);
   const [creatingFrame, setCreatingFrame] = useState(false);
@@ -105,6 +117,7 @@ export function AvatarStudioPage() {
 
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
   const overlayInputRef = useRef<HTMLInputElement | null>(null);
+  const editorSectionRef = useRef<HTMLElement | null>(null);
   const tabRefs = useRef<Partial<Record<CoupleUsername, HTMLButtonElement | null>>>({});
 
   const loadData = useCallback(async () => {
@@ -175,6 +188,7 @@ export function AvatarStudioPage() {
         badgeText: draft.badgeText.trim() || null,
         badgeBgColor: draft.badgeText.trim() ? draft.badgeBgColor : null,
         badgeTextColor: draft.badgeText.trim() ? draft.badgeTextColor : null,
+        overlayScale: draft.overlayUrl ? draft.overlayScale : undefined,
       },
       overlayMediaId: draft.overlayMediaId,
       overlayUrl: draft.overlayUrl,
@@ -359,6 +373,33 @@ export function AvatarStudioPage() {
     }
   }
 
+  function startEditingFrame(frame: AvatarFrameDto) {
+    setCreatorError(null);
+    setConfirmingDeleteFrameId(null);
+    setEditingFrameId(frame.id);
+    setDraft({
+      name: frame.name,
+      borderStyle: frame.config.borderStyle,
+      primaryColor: frame.config.primaryColor,
+      secondaryColor: frame.config.secondaryColor ?? NEON_SUAVE_TOKENS.blue,
+      thickness: frame.config.thickness,
+      glowIntensity: frame.config.glowIntensity ?? 12,
+      badgeText: frame.config.badgeText ?? '',
+      badgeBgColor: frame.config.badgeBgColor ?? NEON_SUAVE_TOKENS.pink,
+      badgeTextColor: frame.config.badgeTextColor ?? NEON_SUAVE_TOKENS.canvas,
+      overlayMediaId: frame.overlayMediaId,
+      overlayUrl: frame.overlayUrl,
+      overlayScale: resolveOverlayScale(frame.config.overlayScale),
+    });
+    editorSectionRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+  }
+
+  function cancelEditingFrame() {
+    setEditingFrameId(null);
+    setCreatorError(null);
+    setDraft(DEFAULT_DRAFT);
+  }
+
   async function handleCreateFrame(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const name = draft.name.trim();
@@ -370,34 +411,61 @@ export function AvatarStudioPage() {
     const badgeText = draft.badgeText.trim();
     setCreatorError(null);
     setCreatingFrame(true);
+    const payload = {
+      name,
+      config: {
+        borderStyle: draft.borderStyle,
+        primaryColor: draft.primaryColor.toUpperCase(),
+        secondaryColor: draft.secondaryColor.toUpperCase(),
+        thickness: draft.thickness,
+        glowIntensity:
+          draft.borderStyle === 'glow' ? draft.glowIntensity : undefined,
+        badgeText: badgeText.length > 0 ? badgeText : null,
+        badgeBgColor:
+          badgeText.length > 0 ? draft.badgeBgColor.toUpperCase() : null,
+        badgeTextColor:
+          badgeText.length > 0 ? draft.badgeTextColor.toUpperCase() : null,
+        overlayScale: draft.overlayMediaId ? draft.overlayScale : undefined,
+      },
+      overlayMediaId: draft.overlayMediaId,
+    };
+
     try {
-      const created = await apiFetch<AvatarFrameDto>('/api/avatars/frames', {
-        method: 'POST',
-        body: JSON.stringify({
-          name,
-          config: {
-            borderStyle: draft.borderStyle,
-            primaryColor: draft.primaryColor.toUpperCase(),
-            secondaryColor: draft.secondaryColor.toUpperCase(),
-            thickness: draft.thickness,
-            glowIntensity:
-              draft.borderStyle === 'glow' ? draft.glowIntensity : undefined,
-            badgeText: badgeText.length > 0 ? badgeText : null,
-            badgeBgColor:
-              badgeText.length > 0 ? draft.badgeBgColor.toUpperCase() : null,
-            badgeTextColor:
-              badgeText.length > 0 ? draft.badgeTextColor.toUpperCase() : null,
+      if (editingFrameId) {
+        const updated = await apiFetch<AvatarFrameDto>(
+          `/api/avatars/frames/${editingFrameId}`,
+          {
+            method: 'PATCH',
+            body: JSON.stringify(payload),
           },
-          overlayMediaId: draft.overlayMediaId,
-        }),
-      });
-      setFrames((prev) => [...prev, created]);
-      setDraft(DEFAULT_DRAFT);
+        );
+        setFrames((prev) =>
+          prev.map((f) => (f.id === updated.id ? updated : f)),
+        );
+        setProfiles((prev) =>
+          prev.map((p) =>
+            p.activeFrame?.id === updated.id
+              ? { ...p, activeFrame: updated }
+              : p,
+          ),
+        );
+        setEditingFrameId(null);
+        setDraft(DEFAULT_DRAFT);
+      } else {
+        const created = await apiFetch<AvatarFrameDto>('/api/avatars/frames', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        setFrames((prev) => [...prev, created]);
+        setDraft(DEFAULT_DRAFT);
+      }
     } catch (err) {
       setCreatorError(
         err instanceof ApiError
           ? err.message
-          : 'Não foi possível criar a moldura agora.',
+          : editingFrameId
+            ? 'Não foi possível salvar as alterações da moldura.'
+            : 'Não foi possível criar a moldura agora.',
       );
     } finally {
       setCreatingFrame(false);
@@ -417,6 +485,9 @@ export function AvatarStudioPage() {
           p.activeFrame?.id === frameId ? { ...p, activeFrame: null } : p,
         ),
       );
+      if (editingFrameId === frameId) {
+        cancelEditingFrame();
+      }
       setConfirmingDeleteFrameId(null);
     } catch (err) {
       setActionError(
@@ -486,19 +557,30 @@ export function AvatarStudioPage() {
           </button>
 
           {!frame.isPreset ? (
-            <button
-              type="button"
-              disabled={isDeleting}
-              aria-label={`Excluir moldura ${frame.name}`}
-              onClick={() =>
-                setConfirmingDeleteFrameId((prev) =>
-                  prev === frame.id ? null : frame.id,
-                )
-              }
-              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] border border-[var(--nos-border-subtle)] bg-[var(--nos-canvas)] text-[var(--nos-ink-secondary)] transition-colors hover:bg-[var(--nos-elevated)] hover:text-[var(--nos-ink-primary)] disabled:opacity-45"
-            >
-              <Trash2 size={16} strokeWidth={1.75} aria-hidden="true" />
-            </button>
+            <>
+              <button
+                type="button"
+                disabled={isDeleting}
+                aria-label={`Editar moldura ${frame.name}`}
+                onClick={() => startEditingFrame(frame)}
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] border border-[var(--nos-border-subtle)] bg-[var(--nos-canvas)] text-[var(--nos-ink-secondary)] transition-colors hover:bg-[var(--nos-elevated)] hover:text-[var(--nos-ink-primary)] disabled:opacity-45"
+              >
+                <Pencil size={16} strokeWidth={1.75} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                disabled={isDeleting}
+                aria-label={`Excluir moldura ${frame.name}`}
+                onClick={() =>
+                  setConfirmingDeleteFrameId((prev) =>
+                    prev === frame.id ? null : frame.id,
+                  )
+                }
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] border border-[var(--nos-border-subtle)] bg-[var(--nos-canvas)] text-[var(--nos-ink-secondary)] transition-colors hover:bg-[var(--nos-elevated)] hover:text-[var(--nos-ink-primary)] disabled:opacity-45"
+              >
+                <Trash2 size={16} strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            </>
           ) : null}
         </div>
 
@@ -717,7 +799,7 @@ export function AvatarStudioPage() {
                   </div>
 
                   <div className="flex flex-col items-center gap-5 sm:flex-row">
-                    <div className="relative h-44 w-44 shrink-0 overflow-hidden rounded-full border-2 border-[var(--nos-pink)] bg-[var(--nos-elevated)]">
+                    <div className="relative h-44 w-44 shrink-0 overflow-hidden rounded-full border-2 border-[var(--nos-pink)] bg-[var(--nos-canvas)]">
                       {cropPreviewUrl ? (
                         (() => {
                           const rect = cropImageSize
@@ -780,8 +862,8 @@ export function AvatarStudioPage() {
                         </span>
                         <input
                           type="range"
-                          min={1}
-                          max={3}
+                          min={MIN_AVATAR_ZOOM}
+                          max={MAX_AVATAR_ZOOM}
                           step={0.05}
                           value={cropZoom}
                           onChange={(e) => setCropZoom(Number(e.target.value))}
@@ -883,29 +965,49 @@ export function AvatarStudioPage() {
             )}
           </section>
 
-          {/* Custom Frame Creator */}
+          {/* Custom Frame Creator / Editor */}
           <section
-            aria-label="Criar moldura personalizada"
+            ref={editorSectionRef}
+            aria-label={
+              editingFrameId
+                ? 'Editar moldura personalizada'
+                : 'Criar moldura personalizada'
+            }
             className="nos-card p-5"
           >
             <form
               onSubmit={(e) => void handleCreateFrame(e)}
               className="flex flex-col gap-5"
             >
-              <div className="flex flex-col gap-1">
-                <h2 className="font-display m-0 inline-flex items-center gap-2 text-[20px] font-semibold tracking-[-0.015em] text-[var(--nos-ink-primary)]">
-                  <Sparkles
-                    size={18}
-                    strokeWidth={1.75}
-                    aria-hidden="true"
-                    className="text-[var(--nos-pink-text)]"
-                  />
-                  <span>Criar moldura personalizada</span>
-                </h2>
-                <p className="m-0 text-[13px] text-[var(--nos-ink-secondary)]">
-                  Combine cores, bordas CSS/SVG, selo curto (até 6 caracteres) ou
-                  um PNG transparente de sobreposição.
-                </p>
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="flex flex-col gap-1">
+                  <h2 className="font-display m-0 inline-flex items-center gap-2 text-[20px] font-semibold tracking-[-0.015em] text-[var(--nos-ink-primary)]">
+                    <Sparkles
+                      size={18}
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                      className="text-[var(--nos-pink-text)]"
+                    />
+                    <span>
+                      {editingFrameId
+                        ? 'Editar moldura personalizada'
+                        : 'Criar moldura personalizada'}
+                    </span>
+                  </h2>
+                  <p className="m-0 text-[13px] text-[var(--nos-ink-secondary)]">
+                    Combine cores, bordas CSS/SVG, selo curto (até 6 caracteres) ou
+                    um PNG transparente de sobreposição.
+                  </p>
+                </div>
+                {editingFrameId ? (
+                  <button
+                    type="button"
+                    onClick={cancelEditingFrame}
+                    className="nos-btn-secondary px-3 text-[13px]"
+                  >
+                    Cancelar edição
+                  </button>
+                ) : null}
               </div>
 
               <div className="flex items-center gap-4 rounded-[16px] border border-[var(--nos-border-subtle)] bg-[var(--nos-canvas)] p-4">
@@ -1163,6 +1265,7 @@ export function AvatarStudioPage() {
                         ...prev,
                         overlayMediaId: null,
                         overlayUrl: null,
+                        overlayScale: DEFAULT_OVERLAY_SCALE,
                       }))
                     }
                     className="nos-btn-secondary px-3 text-[13px]"
@@ -1171,6 +1274,31 @@ export function AvatarStudioPage() {
                   </button>
                 ) : null}
               </div>
+
+              {draft.overlayUrl ? (
+                <label className="flex flex-col gap-1 text-[13px] font-medium text-[var(--nos-ink-primary)]">
+                  <span className="flex justify-between">
+                    <span>Tamanho do PNG de sobreposição</span>
+                    <span className="tabular-nums-nos text-[var(--nos-ink-secondary)]">
+                      {Math.round(draft.overlayScale * 100)}%
+                    </span>
+                  </span>
+                  <input
+                    type="range"
+                    min={MIN_OVERLAY_SCALE}
+                    max={MAX_OVERLAY_SCALE}
+                    step={0.05}
+                    value={draft.overlayScale}
+                    onChange={(e) =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        overlayScale: Number(e.target.value),
+                      }))
+                    }
+                    className="min-h-[44px] w-full accent-[var(--nos-pink)]"
+                  />
+                </label>
+              ) : null}
 
               {creatorError ? (
                 <div
@@ -1187,13 +1315,28 @@ export function AvatarStudioPage() {
                 </div>
               ) : null}
 
-              <div className="flex justify-end border-t border-[var(--nos-border-subtle)] pt-3">
+              <div className="flex flex-wrap justify-end gap-2 border-t border-[var(--nos-border-subtle)] pt-3">
+                {editingFrameId ? (
+                  <button
+                    type="button"
+                    onClick={cancelEditingFrame}
+                    className="nos-btn-secondary"
+                  >
+                    Cancelar
+                  </button>
+                ) : null}
                 <button
                   type="submit"
                   disabled={creatingFrame || uploadingOverlay}
                   className="nos-btn-primary w-full sm:w-auto"
                 >
-                  {creatingFrame ? 'Criando...' : 'Criar moldura'}
+                  {creatingFrame
+                    ? editingFrameId
+                      ? 'Salvando...'
+                      : 'Criando...'
+                    : editingFrameId
+                      ? 'Salvar moldura'
+                      : 'Criar moldura'}
                 </button>
               </div>
             </form>

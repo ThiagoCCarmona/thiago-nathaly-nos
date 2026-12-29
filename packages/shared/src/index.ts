@@ -45,6 +45,7 @@ export {
   publicShowcaseDtoSchema,
   publicTimelineItemDtoSchema,
   timelineItemDtoSchema,
+  updateAvatarFrameSchema,
   updateCounterSchema,
   updateCoupleSettingsSchema,
   updatePartnerAvatarSchema,
@@ -71,6 +72,7 @@ export {
   type PublicShowcaseDto,
   type PublicTimelineItemDto,
   type TimelineItemDto,
+  type UpdateAvatarFrameInput,
   type UpdateCounterInput,
   type UpdateCoupleSettingsInput,
   type UpdatePartnerAvatarInput,
@@ -131,7 +133,9 @@ export {
 
 export {
   budgetTierSchema,
+  calendarCounterMarkerSchema,
   calendarDaySummarySchema,
+  calendarHolidayDtoSchema,
   calendarMonthResponseSchema,
   canComplainantTransitionSacStatus,
   classifyCalendarDay,
@@ -154,6 +158,7 @@ export {
   goalDtoSchema,
   goalStatusSchema,
   goalStepDtoSchema,
+  googleCalendarEventDtoSchema,
   googleCalendarListItemSchema,
   googleCalendarPartnerStatusSchema,
   googleCalendarStatusDtoSchema,
@@ -194,7 +199,9 @@ export {
   widgetTokenCreatedDtoSchema,
   widgetTokenDtoSchema,
   type BudgetTier,
+  type CalendarCounterMarker,
   type CalendarDaySummary,
+  type CalendarHolidayDto,
   type CalendarMonthResponseDto,
   type CoupleEventDto,
   type CoupleWindowSettings,
@@ -212,6 +219,7 @@ export {
   type GoalDto,
   type GoalStatus,
   type GoalStepDto,
+  type GoogleCalendarEventDto,
   type GoogleCalendarListItem,
   type GoogleCalendarPartnerStatus,
   type GoogleCalendarStatusDto,
@@ -249,3 +257,14 @@ export {
   type WidgetTokenCreatedDto,
   type WidgetTokenDto,
 } from './phase3.js';
+
+export {
+  buildGoogleMapsSearchUrl,
+  computeGregorianEaster,
+  getBrazilianNationalHolidays,
+  isGoogleMapsUrl,
+  resolveCountersForCalendarDate,
+  type BrazilianHoliday,
+  type CalendarCounterMatch,
+  type CalendarCounterSource,
+} from './holidays.js';

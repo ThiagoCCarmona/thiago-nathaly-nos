@@ -61,6 +61,7 @@ export const createCounterSchema = z.object({
   referenceDate: isoDateSchema,
   accentColor: accentColorSchema.default('pink'),
   isPublic: z.boolean().default(true),
+  showInCalendar: z.boolean().default(true),
   sortOrder: z.number().int().min(0).default(0),
 });
 export type CreateCounterInput = z.infer<typeof createCounterSchema>;
@@ -71,6 +72,7 @@ export const updateCounterSchema = z.object({
   referenceDate: isoDateSchema.optional(),
   accentColor: accentColorSchema.optional(),
   isPublic: z.boolean().optional(),
+  showInCalendar: z.boolean().optional(),
   sortOrder: z.number().int().min(0).optional(),
 });
 export type UpdateCounterInput = z.infer<typeof updateCounterSchema>;
@@ -82,6 +84,7 @@ export const counterDtoSchema = z.object({
   referenceDate: isoDateSchema,
   accentColor: accentColorSchema,
   isPublic: z.boolean(),
+  showInCalendar: z.boolean().default(true),
   sortOrder: z.number().int(),
   days: z.number().int().nonnegative(),
   updatedAt: z.string(),
@@ -134,6 +137,7 @@ export const frameConfigSchema = z.object({
   badgeBgColor: hexColorSchema.nullable().optional(),
   badgeTextColor: hexColorSchema.nullable().optional(),
   glowIntensity: z.number().int().min(0).max(24).optional(),
+  overlayScale: z.number().min(0.6).max(1.8).optional(),
 });
 export type FrameConfig = z.infer<typeof frameConfigSchema>;
 
@@ -143,6 +147,13 @@ export const createAvatarFrameSchema = z.object({
   overlayMediaId: z.string().min(1).nullable().optional(),
 });
 export type CreateAvatarFrameInput = z.infer<typeof createAvatarFrameSchema>;
+
+export const updateAvatarFrameSchema = z.object({
+  name: z.string().trim().min(1).max(60).optional(),
+  config: frameConfigSchema.optional(),
+  overlayMediaId: z.string().min(1).nullable().optional(),
+});
+export type UpdateAvatarFrameInput = z.infer<typeof updateAvatarFrameSchema>;
 
 export const avatarFrameDtoSchema = z.object({
   id: z.string().min(1),

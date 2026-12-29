@@ -1,5 +1,6 @@
 import {
   createAvatarFrameSchema,
+  updateAvatarFrameSchema,
   updatePartnerAvatarSchema,
   usernameSchema,
 } from '@nos/shared';
@@ -98,6 +99,35 @@ export async function avatarRoutes(
         return reply.code(201).send(frame);
       } catch (err: unknown) {
         if (err instanceof AvatarValidationError) {
+          return reply.code(err.statusCode).send({ error: err.message });
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.patch<{ Params: { id: string } }>(
+    '/api/avatars/frames/:id',
+    { preHandler: requireAuth },
+    async (request, reply) => {
+      const parsed = updateAvatarFrameSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply
+          .code(400)
+          .send({ error: parsed.error.issues[0]?.message ?? 'Dados inválidos' });
+      }
+
+      try {
+        const frame = await opts.avatarService.updateCustomFrame(
+          request.params.id,
+          parsed.data,
+        );
+        return reply.code(200).send(frame);
+      } catch (err: unknown) {
+        if (
+          err instanceof AvatarValidationError ||
+          err instanceof AvatarNotFoundError
+        ) {
           return reply.code(err.statusCode).send({ error: err.message });
         }
         throw err;

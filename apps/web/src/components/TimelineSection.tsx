@@ -20,9 +20,10 @@ import {
   type ChangeEvent,
   type FormEvent,
 } from 'react';
+import { DateInputBr } from './DateInputBr';
 import { PhotoLightbox, type LightboxPhoto } from './PhotoLightbox';
 import { ApiError, apiFetch, apiUploadImage } from '../lib/api';
-import { getLocalTodayIsoDate } from '../lib/dates';
+import { formatIsoDatePtBr, getLocalTodayIsoDate } from '../lib/dates';
 
 type VisibilityFilter = 'all' | 'public' | 'private';
 
@@ -63,14 +64,6 @@ const MONTH_NAMES_PT_BR = [
 ] as const;
 
 const MAX_TIMELINE_PHOTOS = 10;
-
-function formatIsoDatePtBr(isoDate: string): string {
-  const parts = isoDate.split('-');
-  if (parts.length !== 3) {
-    return isoDate;
-  }
-  return `${parts[2]}/${parts[1]}/${parts[0]}`;
-}
 
 function emptyFormState(): TimelineFormState {
   return {
@@ -506,14 +499,12 @@ export function TimelineSection() {
                 >
                   Data do marco
                 </label>
-                <input
+                <DateInputBr
                   id="timeline-date"
-                  type="date"
                   value={form.eventDate}
-                  onChange={(e) =>
-                    setForm((prev) => ({ ...prev, eventDate: e.target.value }))
+                  onChange={(next) =>
+                    setForm((prev) => ({ ...prev, eventDate: next }))
                   }
-                  className="nos-input tabular-nums-nos"
                 />
               </div>
 

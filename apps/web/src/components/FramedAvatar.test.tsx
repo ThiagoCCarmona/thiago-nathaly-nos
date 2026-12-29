@@ -78,6 +78,30 @@ describe('FramedAvatar', () => {
       name: 'Moldura Moldura Estrela',
     });
     expect(overlayImg).toHaveAttribute('src', '/api/media/media-frame-1');
+    expect(overlayImg).toHaveStyle({ width: '120.00%', height: '120.00%' });
+  });
+
+  it('applies custom config.overlayScale to PNG overlay dimensions', () => {
+    render(
+      <FramedAvatar
+        displayName="Thiago"
+        avatarUrl="/api/media/avatar-thiago"
+        frame={{
+          ...overlayFrame,
+          config: { ...overlayFrame.config, overlayScale: 1.5 },
+        }}
+        size={64}
+      />,
+    );
+
+    const overlayImg = screen.getByRole('img', {
+      name: 'Moldura Moldura Estrela',
+    });
+    expect(overlayImg).toHaveStyle({
+      width: '150.00%',
+      height: '150.00%',
+      inset: '-25.00%',
+    });
   });
 
   it('renders initials fallback without img tag when avatarUrl is null', () => {

@@ -24,6 +24,7 @@ const initialCounters: CounterDto[] = [
     referenceDate: '2026-12-20',
     accentColor: 'pink',
     isPublic: false,
+    showInCalendar: true,
     sortOrder: 0,
     days: 8,
     updatedAt: '2026-12-28T12:00:00.000Z',
@@ -566,5 +567,54 @@ describe('HomePage', () => {
       '/api/notifications/presets/00000000-0000-4000-b000-000000000001/send',
       expect.objectContaining({ method: 'POST', credentials: 'include' }),
     );
+  });
+
+  it('creates a counter with Brazilian date input (dd/mm/aaaa) and allows hiding it from the calendar', async () => {
+    const fetchSpy = setupFetchMock();
+    const user = userEvent.setup();
+
+    render(
+      <MemoryRouter initialEntries={['/app']}>
+        <AuthProvider>
+          <HomePage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    await screen.findByText('Dias sem se ver');
+    await user.click(screen.getByRole('button', { name: /novo contador/i }));
+
+    await user.type(screen.getByLabelText(/^título$/i), 'Nosso marco');
+    const dateInput = screen.getByLabelText(/data de referência/i);
+    await user.clear(dateInput);
+    await user.type(dateInput, '12/06/2024');
+
+    const calToggle = screen.getByRole('button', {
+      name: /mostrar no calendário/i,
+    });
+    expect(calToggle).toHaveAttribute('aria-pressed', 'true');
+    await user.click(calToggle);
+    expect(
+      screen.getByRole('button', { name: /oculto no calendário/i }),
+    ).toHaveAttribute('aria-pressed', 'false');
+
+    await user.click(screen.getByRole('button', { name: /criar contador/i }));
+
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledWith(
+        '/api/counters',
+        expect.objectContaining({
+          method: 'POST',
+          body: expect.stringContaining('"referenceDate":"2024-06-12"'),
+        }),
+      );
+      expect(fetchSpy).toHaveBeenCalledWith(
+        '/api/counters',
+        expect.objectContaining({
+          method: 'POST',
+          body: expect.stringContaining('"showInCalendar":false'),
+        }),
+      );
+    });
   });
 });

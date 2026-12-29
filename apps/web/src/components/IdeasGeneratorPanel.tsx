@@ -140,7 +140,13 @@ export function IdeasGeneratorPanel({
 
     const safeUrl =
       suggestion.url && isSafeHttpUrl(suggestion.url) ? suggestion.url : null;
+    const safeMapsUrl =
+      suggestion.mapsUrl && isSafeHttpUrl(suggestion.mapsUrl)
+        ? suggestion.mapsUrl
+        : null;
     const effectiveCategory = result?.category ?? category;
+    const urlToSave =
+      effectiveCategory === 'food' ? (safeMapsUrl ?? safeUrl) : safeUrl;
 
     try {
       const created = await apiFetch<IdeaDto>('/api/ideas', {
@@ -152,7 +158,7 @@ export function IdeasGeneratorPanel({
           neighborhood: suggestion.neighborhood,
           budgetTier: suggestion.budgetTier,
           tags: suggestion.tags,
-          url: safeUrl,
+          url: urlToSave,
           isSecret: effectiveCategory === 'gift' ? isSecret : false,
           targetUsername:
             effectiveCategory === 'gift' ? generatedTargetUsername : null,
@@ -476,7 +482,17 @@ export function IdeasGeneratorPanel({
                   suggestion.url && isSafeHttpUrl(suggestion.url)
                     ? suggestion.url
                     : null;
-                const safeSources = deduplicateSafeSources(suggestion.sources);
+                const safeMapsUrl =
+                  suggestion.mapsUrl && isSafeHttpUrl(suggestion.mapsUrl)
+                    ? suggestion.mapsUrl
+                    : null;
+                const safeSiteUrl =
+                  safeUrl && safeUrl !== safeMapsUrl ? safeUrl : null;
+                const safeSources = deduplicateSafeSources(
+                  suggestion.sources,
+                ).filter(
+                  (src) => src.url !== safeMapsUrl && src.url !== safeSiteUrl,
+                );
 
                 return (
                   <article
@@ -523,11 +539,31 @@ export function IdeasGeneratorPanel({
                       ))}
                     </div>
 
-                    {safeUrl || safeSources.length > 0 ? (
+                    {safeMapsUrl || safeSiteUrl || safeSources.length > 0 ? (
                       <div className="flex flex-wrap items-center gap-3">
-                        {safeUrl ? (
+                        {safeMapsUrl ? (
                           <a
-                            href={safeUrl}
+                            href={safeMapsUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex min-h-[44px] items-center gap-1.5 text-[12px] font-semibold text-[var(--nos-pink-text)] hover:underline"
+                          >
+                            <MapPin
+                              size={13}
+                              strokeWidth={1.75}
+                              aria-hidden="true"
+                            />
+                            <span>Abrir no Google Maps</span>
+                            <ExternalLink
+                              size={12}
+                              strokeWidth={1.75}
+                              aria-hidden="true"
+                            />
+                          </a>
+                        ) : null}
+                        {safeSiteUrl ? (
+                          <a
+                            href={safeSiteUrl}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="inline-flex min-h-[44px] items-center gap-1 text-[12px] font-medium text-[var(--nos-blue-text)] hover:underline"

@@ -5,8 +5,10 @@ import {
   type GenerateContentResponse,
 } from '@google/genai';
 import {
+  buildGoogleMapsSearchUrl,
   geminiIdeaSuggestionSchema,
   groundingSourceSchema,
+  isGoogleMapsUrl,
   isSafeHttpUrl,
   sacTriageResponseSchema,
   type BudgetTier,
@@ -308,6 +310,7 @@ function parseSuggestions(rawText: string): GeminiIdeaSuggestionDto[] {
       budgetTier: rawBudget,
       tags: sanitizeTags(record.tags),
       url: sanitizeUrlOrNull(record.url),
+      mapsUrl: sanitizeUrlOrNull(record.mapsUrl),
       sources: sanitizeSources(record.sources),
     });
     if (!validated.success) {
@@ -316,6 +319,70 @@ function parseSuggestions(rawText: string): GeminiIdeaSuggestionDto[] {
     results.push(validated.data);
   }
   return results;
+}
+
+function normalizePlaceKey(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+const GENERIC_MAPS_TOKENS = new Set(['mapa', 'maps', 'google', 'perfil']);
+
+function findMatchingMapsUrl(
+  suggestion: GeminiIdeaSuggestionDto,
+  groundingSources: readonly GroundingSource[],
+  regionCity: string,
+): string {
+  if (suggestion.mapsUrl && isGoogleMapsUrl(suggestion.mapsUrl)) {
+    return suggestion.mapsUrl;
+  }
+  if (suggestion.url && isGoogleMapsUrl(suggestion.url)) {
+    return suggestion.url;
+  }
+  const sourceMaps = suggestion.sources.find((src) => isGoogleMapsUrl(src.url));
+  if (sourceMaps) {
+    return sourceMaps.url;
+  }
+
+  const mapsSources = groundingSources.filter((src) => isGoogleMapsUrl(src.url));
+  const titleKey = normalizePlaceKey(suggestion.title);
+  if (titleKey.length >= 3 && mapsSources.length > 0) {
+    const titleTokens = titleKey.split(' ').filter((tok) => tok.length >= 3);
+    const matched = mapsSources.find((src) => {
+      const srcKey = normalizePlaceKey(src.title);
+      if (!srcKey) return false;
+      if (srcKey.includes(titleKey) || titleKey.includes(srcKey)) {
+        return true;
+      }
+      if (
+        titleTokens.length >= 2 &&
+        titleTokens.filter((tok) => srcKey.includes(tok)).length >=
+          Math.ceil(titleTokens.length * 0.6)
+      ) {
+        return true;
+      }
+      const srcTokens = srcKey
+        .split(' ')
+        .filter((tok) => tok.length >= 4 && !GENERIC_MAPS_TOKENS.has(tok));
+      return (
+        srcTokens.length > 0 &&
+        srcTokens.every((tok) => titleTokens.includes(tok))
+      );
+    });
+    if (matched) {
+      return matched.url;
+    }
+  }
+
+  return buildGoogleMapsSearchUrl(
+    suggestion.title,
+    suggestion.neighborhood,
+    regionCity,
+  );
 }
 
 function extractGroundingSources(
@@ -430,7 +497,7 @@ export function createGeminiService(opts: GeminiServiceOptions): GeminiService {
 
       const promptLines = [
         `Sugira de 3 a 5 restaurantes ou lugares reais e atualmente abertos em "${input.regionCity.trim()}" para um casal.`,
-        'Use a busca do Google para confirmar lugares reais e links http/https oficiais ou confiáveis.',
+        'Use o Google Maps para confirmar lugares reais e incluir o link oficial do perfil no Google Maps em "mapsUrl" e, quando existir, o site oficial em "url".',
         input.cuisine ? `Culinária desejada: ${input.cuisine.trim()}.` : '',
         input.budgetTier ? `Faixa de orçamento: ${input.budgetTier}.` : '',
         input.occasion ? `Ocasião: ${input.occasion.trim()}.` : '',
@@ -441,20 +508,45 @@ export function createGeminiService(opts: GeminiServiceOptions): GeminiService {
           ? `Preferências/tags já usadas pelo casal: ${existingTags.join(', ')}.`
           : '',
         'Responda em português do Brasil apenas com um objeto JSON no formato:',
-        '{"suggestions":[{"title":"string","notes":"string|null","neighborhood":"string|null","budgetTier":"$"|"$$"|"$$$"|null,"tags":["string"],"url":"https://...|null","sources":[{"title":"string","url":"https://..."}]}]}',
+        '{"suggestions":[{"title":"string","notes":"string|null","neighborhood":"string|null","budgetTier":"$"|"$$"|"$$$"|null,"tags":["string"],"url":"https://...|null","mapsUrl":"https://maps.google.com/...|null","sources":[{"title":"string","url":"https://..."}]}]}',
       ].filter(Boolean);
 
-      const response = await invokeModel({
-        contents: promptLines.join('\n'),
-        config: {
-          systemInstruction:
-            'Você é um curador gastronômico brasileiro. Sugira apenas lugares reais verificados via Google Search e nunca use URLs javascript: ou data:.',
-          tools: [{ googleSearch: {} }],
-        },
-      });
+      const promptText = promptLines.join('\n');
+      const systemInstruction =
+        'Você é um curador gastronômico brasileiro. Sugira apenas lugares reais verificados via Google Maps / Google Search e nunca use URLs javascript: ou data:.';
 
-      const suggestions = parseSuggestions(extractResponseText(response));
+      let response: Pick<GenerateContentResponse, 'text' | 'candidates'>;
+      try {
+        response = await invokeModel({
+          contents: promptText,
+          config: {
+            systemInstruction,
+            tools: [{ googleMaps: {} }],
+          },
+        });
+      } catch (err: unknown) {
+        if (err instanceof GeminiConfigError) {
+          throw err;
+        }
+        response = await invokeModel({
+          contents: promptText,
+          config: {
+            systemInstruction,
+            tools: [{ googleSearch: {} }],
+          },
+        });
+      }
+
+      const rawSuggestions = parseSuggestions(extractResponseText(response));
       const groundingSources = extractGroundingSources(response);
+      const suggestions = rawSuggestions.map((suggestion) => ({
+        ...suggestion,
+        mapsUrl: findMatchingMapsUrl(
+          suggestion,
+          groundingSources,
+          input.regionCity.trim(),
+        ),
+      }));
       return { suggestions, groundingSources };
     },
 

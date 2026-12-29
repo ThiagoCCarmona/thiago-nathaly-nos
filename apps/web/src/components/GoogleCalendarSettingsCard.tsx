@@ -16,6 +16,8 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { ApiError, apiFetch } from '../lib/api';
 
+const HOLIDAY_CALENDAR_RE = /#holiday@group\.v\.calendar\.google\.com$/i;
+
 function resolveCalendarIdAlias(id: string, primaryCalId: string): string {
   return id === 'primary' ? primaryCalId : id;
 }
@@ -38,11 +40,13 @@ interface GoogleCalendarSettingsCardProps {
 function deriveResolvedPrefs(status: GoogleCalendarStatusDto | null): {
   targetCalendarId: string;
   freebusyCalendarIds: string[];
+  shareEventTitles: boolean;
 } {
   if (!status) {
     return {
       targetCalendarId: 'primary',
       freebusyCalendarIds: ['primary'],
+      shareEventTitles: true,
     };
   }
   const primaryCalId =
@@ -59,6 +63,7 @@ function deriveResolvedPrefs(status: GoogleCalendarStatusDto | null): {
         ),
       ),
     ),
+    shareEventTitles: status.shareEventTitles ?? true,
   };
 }
 
@@ -80,6 +85,9 @@ export function GoogleCalendarSettingsCard({
   );
   const [freebusyCalendarIds, setFreebusyCalendarIds] = useState<string[]>(
     initialPrefs.freebusyCalendarIds,
+  );
+  const [shareEventTitles, setShareEventTitles] = useState<boolean>(
+    initialPrefs.shareEventTitles,
   );
   const [windowsDraft, setWindowsDraft] = useState<CoupleWindowSettings>(
     status?.windows ?? {
@@ -106,7 +114,7 @@ export function GoogleCalendarSettingsCard({
   }, []);
 
   const prefsSyncKey = status
-    ? `${status.targetCalendarId ?? 'primary'}::${status.freebusyCalendarIds.join('|')}::${status.calendars.map((cal) => `${cal.id}:${cal.primary ? 1 : 0}`).join('|')}`
+    ? `${status.targetCalendarId ?? 'primary'}::${status.freebusyCalendarIds.join('|')}::${status.shareEventTitles ? 1 : 0}::${status.calendars.map((cal) => `${cal.id}:${cal.primary ? 1 : 0}`).join('|')}`
     : '';
   const [prevPrefsSyncKey, setPrevPrefsSyncKey] = useState(prefsSyncKey);
   if (status && prefsSyncKey !== prevPrefsSyncKey) {
@@ -114,6 +122,7 @@ export function GoogleCalendarSettingsCard({
     const resolved = deriveResolvedPrefs(status);
     setTargetCalendarId(resolved.targetCalendarId);
     setFreebusyCalendarIds(resolved.freebusyCalendarIds);
+    setShareEventTitles(resolved.shareEventTitles);
   }
 
   const windowsSyncKey = status
@@ -209,6 +218,7 @@ export function GoogleCalendarSettingsCard({
           body: JSON.stringify({
             targetCalendarId,
             freebusyCalendarIds,
+            shareEventTitles,
           }),
         },
       );
@@ -546,6 +556,7 @@ export function GoogleCalendarSettingsCard({
                 <div className="overflow-hidden rounded-[12px] border border-[var(--nos-border-subtle)] bg-[var(--nos-canvas)]">
                   {status.calendars.map((cal) => {
                     const checked = freebusyCalendarIds.includes(cal.id);
+                    const isHolidayCal = HOLIDAY_CALENDAR_RE.test(cal.id);
                     return (
                       <label
                         key={cal.id}
@@ -564,12 +575,33 @@ export function GoogleCalendarSettingsCard({
                           <span className="shrink-0 rounded-full bg-[var(--nos-blue-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--nos-blue-text)]">
                             Principal
                           </span>
+                        ) : isHolidayCal ? (
+                          <span className="shrink-0 rounded-full bg-[var(--nos-green-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--nos-green-text)]">
+                            Feriados (não bloqueia)
+                          </span>
                         ) : null}
                       </label>
                     );
                   })}
                 </div>
               </fieldset>
+
+              <label className="flex min-h-[44px] cursor-pointer items-start gap-3 rounded-[12px] border border-[var(--nos-border-subtle)] bg-[var(--nos-canvas)] px-3.5 py-2.5 text-[14px] text-[var(--nos-ink-primary)]">
+                <input
+                  type="checkbox"
+                  checked={shareEventTitles}
+                  onChange={(e) => setShareEventTitles(e.target.checked)}
+                  className="mt-1 h-4 w-4 accent-[var(--nos-pink)]"
+                />
+                <span className="flex flex-col gap-0.5">
+                  <span className="font-medium">
+                    Mostrar títulos dos meus compromissos para o casal
+                  </span>
+                  <span className="text-[12px] text-[var(--nos-ink-secondary)]">
+                    Desative para exibir apenas &ldquo;Ocupado&rdquo; e o horário para o seu par.
+                  </span>
+                </span>
+              </label>
 
               <div>
                 <button

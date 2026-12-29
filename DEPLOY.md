@@ -132,7 +132,7 @@ The full v1 app (Phases 0–3) boots and authenticates without external API keys
 
 ## 4. Build, Migrate, Seed, and Start
 
-Start PostgreSQL and the `app` container, wait for healthchecks, apply all 4 Drizzle SQL migrations (`0000`..`0003`), and run the idempotent seed script:
+Start PostgreSQL and the `app` container, wait for healthchecks, apply all 5 Drizzle SQL migrations (`0000`..`0004`), and run the idempotent seed script:
 
 ```bash
 docker compose up -d --build
@@ -140,11 +140,12 @@ docker compose up -d --build
 # Check container health (wait until both postgres and app report "healthy")
 docker compose ps
 
-# Apply all 4 SQL migrations from /app/apps/api/drizzle:
+# Apply all 5 SQL migrations from /app/apps/api/drizzle:
 #   - 0000_init.sql
 #   - 0001_phase1_memories.sql
 #   - 0002_phase2_realtime_push_location.sql
 #   - 0003_phase3_gemini_sac_calendar_goals.sql
+#   - 0004_phase5_improvements.sql
 docker compose exec -T app npm run db:migrate
 
 # Idempotently seed:

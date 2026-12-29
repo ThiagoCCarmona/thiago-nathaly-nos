@@ -40,6 +40,7 @@ export interface CounterRecord {
   referenceDate: string;
   accentColor: AccentColor;
   isPublic: boolean;
+  showInCalendar: boolean;
   sortOrder: number;
   updatedAt: Date;
 }
@@ -50,6 +51,7 @@ export interface CreateCounterRecordInput {
   referenceDate: string;
   accentColor: AccentColor;
   isPublic: boolean;
+  showInCalendar: boolean;
   sortOrder: number;
 }
 
@@ -59,6 +61,7 @@ export interface UpdateCounterRecordInput {
   referenceDate?: string;
   accentColor?: AccentColor;
   isPublic?: boolean;
+  showInCalendar?: boolean;
   sortOrder?: number;
 }
 
@@ -132,6 +135,7 @@ function toCounterDto(record: CounterRecord, now: Date): CounterDto {
     referenceDate: record.referenceDate,
     accentColor: record.accentColor,
     isPublic: record.isPublic,
+    showInCalendar: record.showInCalendar,
     sortOrder: record.sortOrder,
     days: computeCounterDays(record.mode, record.referenceDate, now),
     updatedAt: record.updatedAt.toISOString(),
@@ -233,6 +237,7 @@ export function createPgShowcaseRepository(db: AppDatabase): ShowcaseRepository 
           referenceDate: counters.referenceDate,
           accentColor: counters.accentColor,
           isPublic: counters.isPublic,
+          showInCalendar: counters.showInCalendar,
           sortOrder: counters.sortOrder,
           updatedAt: counters.updatedAt,
         })
@@ -261,6 +266,7 @@ export function createPgShowcaseRepository(db: AppDatabase): ShowcaseRepository 
           referenceDate: counters.referenceDate,
           accentColor: counters.accentColor,
           isPublic: counters.isPublic,
+          showInCalendar: counters.showInCalendar,
           sortOrder: counters.sortOrder,
           updatedAt: counters.updatedAt,
         })
@@ -280,6 +286,7 @@ export function createPgShowcaseRepository(db: AppDatabase): ShowcaseRepository 
           referenceDate: input.referenceDate,
           accentColor: input.accentColor,
           isPublic: input.isPublic,
+          showInCalendar: input.showInCalendar,
           sortOrder: input.sortOrder,
           updatedAt: new Date(),
         })
@@ -290,6 +297,7 @@ export function createPgShowcaseRepository(db: AppDatabase): ShowcaseRepository 
           referenceDate: counters.referenceDate,
           accentColor: counters.accentColor,
           isPublic: counters.isPublic,
+          showInCalendar: counters.showInCalendar,
           sortOrder: counters.sortOrder,
           updatedAt: counters.updatedAt,
         });
@@ -320,6 +328,9 @@ export function createPgShowcaseRepository(db: AppDatabase): ShowcaseRepository 
         updates.accentColor = input.accentColor;
       }
       if (input.isPublic !== undefined) updates.isPublic = input.isPublic;
+      if (input.showInCalendar !== undefined) {
+        updates.showInCalendar = input.showInCalendar;
+      }
       if (input.sortOrder !== undefined) updates.sortOrder = input.sortOrder;
 
       const [row] = await db
@@ -333,6 +344,7 @@ export function createPgShowcaseRepository(db: AppDatabase): ShowcaseRepository 
           referenceDate: counters.referenceDate,
           accentColor: counters.accentColor,
           isPublic: counters.isPublic,
+          showInCalendar: counters.showInCalendar,
           sortOrder: counters.sortOrder,
           updatedAt: counters.updatedAt,
         });
@@ -373,6 +385,7 @@ export function createPgShowcaseRepository(db: AppDatabase): ShowcaseRepository 
             referenceDate: counters.referenceDate,
             accentColor: counters.accentColor,
             isPublic: counters.isPublic,
+            showInCalendar: counters.showInCalendar,
             sortOrder: counters.sortOrder,
             updatedAt: counters.updatedAt,
           });
@@ -458,6 +471,7 @@ export function createShowcaseService(
         referenceDate: input.referenceDate,
         accentColor: input.accentColor,
         isPublic: input.isPublic,
+        showInCalendar: input.showInCalendar,
         sortOrder: input.sortOrder,
       });
       return toCounterDto(created, now);
@@ -482,6 +496,9 @@ export function createShowcaseService(
         patch.accentColor = input.accentColor;
       }
       if (input.isPublic !== undefined) patch.isPublic = input.isPublic;
+      if (input.showInCalendar !== undefined) {
+        patch.showInCalendar = input.showInCalendar;
+      }
       if (input.sortOrder !== undefined) patch.sortOrder = input.sortOrder;
 
       const updated = await repo.updateCounter(id, patch);
